@@ -70,7 +70,7 @@ own site only when used.
 The parser recognizes clear lines such as `Turkey breast 10 lb 48.00` and
 `Cheddar cheese 10 lb 4.20 42.00` (quantity, unit, unit price, total).
 Inconsistent totals, pack multipliers such as 2 x 5 lb, and unsupported case
-units are not guessed. Invoices vary; expect some missing or incorrect OCR
+units are not guessed. A common OCR lookalike (1b for lb) is flagged as a possible correction, with the original text visible and the line unchecked. Invoices vary; expect some missing or incorrect OCR
 suggestions and always compare with the original document. Yield defaults to 100%.
 
 Limits: files up to 12 MB, PDFs up to 5 pages, English OCR only. Scanned pages

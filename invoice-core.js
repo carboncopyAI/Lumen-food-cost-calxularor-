@@ -12,7 +12,7 @@
     pt:'pt', pint:'pt', pints:'pt', qt:'qt', quart:'qt', quarts:'qt',
     gal:'gal', gallon:'gal', gallons:'gal', ml:'ml', l:'L', liter:'L', liters:'L'
   });
-  const unitPatterns = Object.keys(aliases).sort((a,b)=>b.length-a.length).map(s=>s.replace(/ /g,'\\s+')).join('|');
+  const unitPatterns = Object.keys(aliases).sort((a,b)=>b.length-a.length).map(s=>s.replace(/ /g,'\\s+')).join('|')+'|1bs?';
   const qty = '(\\d+(?:\\.\\d+)?)';
   const money = '(\\$?\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d+)\\.\\d{2})';
   const single = new RegExp('^(.+?)\\s+'+qty+'\\s+('+unitPatterns+')\\.?\\s+'+money+'\\s*$','i');
@@ -43,7 +43,8 @@
       if(!m){if(/\d+\.\d{2}\s*$/.test(line))skipped.push(line);continue;}
       // Reject apparent pack-size strings and financial summary lines instead of guessing.
       if(/(?:\d\s*[x×]\s*\d|\b(?:cs|case|cases|pack|packs|pk|box|boxes)\b)\s*$/i.test(m[1])){skipped.push(line);continue;}
-      const row={name:m[1].trim(),qty:Number(m[2]),unit:canonicalUnit(m[3]),price:total,yield:100,source:line,approved:false};
+      const corrected=/^1bs?$/i.test(m[3]);
+      const row={name:m[1].trim(),qty:Number(m[2]),unit:corrected?'lb':canonicalUnit(m[3]),price:total,yield:100,source:line,warning:corrected?'Possible OCR correction: '+m[3]+' → lb. Verify this unit against the original.':'',approved:false};
       if(valid(row))rows.push(row);else skipped.push(line);
     }
     return {rows,skipped:skipped.slice(0,100)};

@@ -87,7 +87,7 @@ function renderInvoiceDrafts(){
    input.oninput=()=>{row[key]=input.value;refreshDraftStatus()};input.onchange=input.oninput;wrap.append(lab,input);g.append(wrap);
   };
   field('name','Ingredient name','text');field('qty','Purchased quantity','number');field('unit','Unit','select');field('price','Total purchase price ($)','number');field('yield','Usable yield (%)','number');
-  item.append(heading,g);if(row.source)item.append(element('p','Source: '+row.source));host.append(item);
+  item.append(heading,g);if(row.source)item.append(element('p','Source: '+row.source));if(row.warning){const warning=element('p',row.warning);warning.className='error';item.append(warning)}host.append(item);
  });
  refreshDraftStatus();
 }

@@ -134,9 +134,9 @@ test('the synthetic demo is isolated from an existing workspace', async t => {
 const {makePdf,pdfStream}=require('../scripts/invoice-fixtures.cjs');
 async function sampleImage(p, format='png'){
  return Buffer.from(await p.evaluate(format=>{
-  const canvas=document.createElement('canvas');canvas.width=1100;canvas.height=420;
-  const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='black';ctx.font='44px monospace';
-  ctx.fillText('SYNTHETIC INVOICE',45,82);ctx.fillText('Turkey breast 10 lb 48.00',45,170);ctx.fillText('Cheddar cheese 10 lb 42.00',45,250);
+  const canvas=document.createElement('canvas');canvas.width=1300;canvas.height=440;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='black';ctx.font='bold 44px Arial, sans-serif';
+  ctx.fillText('SYNTHETIC INVOICE',45,82);ctx.fillText('Turkey breast 10 pounds 48.00',45,170);ctx.fillText('Cheddar cheese 10 pounds 42.00',45,250);
   return canvas.toDataURL('image/'+format,0.96).split(',')[1];
  },format),'base64');
 }
@@ -144,8 +144,8 @@ function scannedPdf(jpeg){
  return makePdf([
   '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>',
-  pdfStream(jpeg,'/Type /XObject /Subtype /Image /Width 1100 /Height 420 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode'),
-  pdfStream('q 550 0 0 210 30 550 cm /Im1 Do Q')
+  pdfStream(jpeg,'/Type /XObject /Subtype /Image /Width 1300 /Height 440 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode'),
+  pdfStream('q 550 0 0 186.15 30 550 cm /Im1 Do Q')
  ]);
 }
 async function extractInvoice(p,name,mime,buffer){
@@ -179,15 +179,21 @@ test('English OCR reads a synthetic photo without external network requests', {t
  const p=await setup(t);const image=await sampleImage(p);
  await extractInvoice(p,'invoice.png','image/png',image);
  assert.match(await p.textContent('#photoStatus'),/English image OCR/);
- assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast\s+10\s+lb\s+48\.00/i);
- assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
+ const raw=await p.locator('#extractedText').inputValue();
+ assert.match(raw,/Turkey breast\s+10\s+pounds\s+48\.00/i);
+ assert.match(raw,/Cheddar cheese\s+10\s+pounds\s+42\.00/i);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2,raw);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
 });
 test('scanned PDF pages fall back to local OCR', {timeout:150000}, async t=>{
  const p=await setup(t);const image=await sampleImage(p,'jpeg');
  await extractInvoice(p,'scan.pdf','application/pdf',scannedPdf(image));
  assert.match(await p.textContent('#photoStatus'),/scanned-PDF OCR/);
- assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast\s+10\s+lb\s+48\.00/i);
+ const raw=await p.locator('#extractedText').inputValue();
+ assert.match(raw,/Turkey breast\s+10\s+pounds\s+48\.00/i);
+ assert.match(raw,/Cheddar cheese\s+10\s+pounds\s+42\.00/i);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2,raw);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
 });
 test('pasted/manual invoice draft cannot cross workspaces or change inventory', async t=>{
  const p=await setup(t);await p.click('#tabImport');

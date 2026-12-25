@@ -165,3 +165,11 @@ test('positioned PDF text runs are assembled into visual rows', () => {
    item('48.00',340,650,50),item('Turkey breast',30,650,100),item('INVOICE',30,710,100),item('10 lb',230,649.5,45)
  ]),'INVOICE\nTurkey breast 10 lb 48.00');
 });
+
+test('OCR lookalike unit correction is explicitly warned and remains unchecked', () => {
+ const result=InvoiceCore.suggestions('Turkey breast 10 1b 48.00');
+ assert.equal(result.rows[0].unit,'lb');
+ assert.equal(result.rows[0].approved,false);
+ assert.match(result.rows[0].warning,/Possible OCR correction/);
+ assert.match(result.rows[0].source,/10 1b/);
+});
