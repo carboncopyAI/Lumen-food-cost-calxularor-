@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 — invoice extraction preview
+
+- Add on-device selectable PDF text extraction and English OCR for photos and scanned PDFs.
+- Self-host pinned PDF.js and Tesseract.js assets; no API keys or remote invoice processing.
+- Add editable, unchecked ingredient suggestions and a final inventory approval stage.
+- Reject ambiguous pack sizes and inconsistent line totals rather than guessing.
+- Add synthetic sample PDF, expanded regression coverage, and updated security documentation.
+
 ## 0.4.3 — 2026-12-25
 
 - Add a synthetic demo kitchen with a preconfigured recipe in a new workspace.

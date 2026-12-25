@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
+const InvoiceCore = require('../invoice-core.js');
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
@@ -34,7 +35,7 @@ function setup() {
     addEventListener() {}
   };
   const context = vm.createContext({
-    document, window: {localStorage}, Option: Element,
+    document, window: {localStorage}, Option: Element, InvoiceCore,
     alert: message => messages.push(message), confirm: () => true
   });
   // Exercise the actual functions inside the prototype, without copying their logic.
@@ -139,4 +140,28 @@ test('demo opens in a new local workspace without overwriting original data', ()
   assert.equal(engine.getInventory()[0].name,'Sub rolls');
   assert.match(ids.get('menuList').children[0].children[0].children[0].textContent,/Turkey cheddar sandwich/);
   assert.equal(ids.get('profile').children.length,2);
+});
+
+test('invoice lines produce unchecked review suggestions with explicit line totals', () => {
+ const x=InvoiceCore.suggestions('INVOICE 100\nTurkey breast 10 lbs $48.00\nCheddar cheese 10 lb 4.20 42.00\nSub rolls 48 each 36.00\nTOTAL 126.00');
+ assert.deepEqual(x.rows.map(r=>[r.name,r.qty,r.unit,r.price,r.approved]),[
+  ['Turkey breast',10,'lb',48,false],['Cheddar cheese',10,'lb',42,false],['Sub rolls',48,'each',36,false]
+ ]);
+});
+test('ambiguous pack sizes, unsupported units and inconsistent unit prices are not guessed', () => {
+ const x=InvoiceCore.suggestions('Packed 2 x 5 lb 48.00\nChips 4 cases 20.00\nMismatch 2 ea 2.00 99.00\nUnknown 20.00');
+ assert.equal(x.rows.length,0);
+ assert.equal(x.skipped.length,4);
+});
+test('invoice draft validation requires explicit valid ingredient values', () => {
+ const good={name:'Turkey',qty:10,unit:'lb',price:48,yield:100};
+ assert.equal(InvoiceCore.valid(good),true);
+ for(const change of [{qty:0},{price:''},{price:null},{price:-1},{unit:'constructor'},{yield:101},{name:' '}])
+   assert.equal(InvoiceCore.valid({...good,...change}),false);
+});
+test('positioned PDF text runs are assembled into visual rows', () => {
+ const item=(str,x,y,width)=>({str,transform:[1,0,0,1,x,y],width});
+ assert.equal(InvoiceCore.pdfLines([
+   item('48.00',340,650,50),item('Turkey breast',30,650,100),item('INVOICE',30,710,100),item('10 lb',230,649.5,45)
+ ]),'INVOICE\nTurkey breast 10 lb 48.00');
 });

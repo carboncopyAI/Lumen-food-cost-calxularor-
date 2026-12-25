@@ -6,10 +6,18 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 let server, browser, url;
 before(async () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'));
-  server = http.createServer((req, res) => {
-    res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
-    res.end(html);
+  const root=path.resolve(__dirname,'..','dist');
+  assert.ok(fs.existsSync(path.join(root,'index.html')),'Build the static assets before browser testing.');
+  const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript',
+    '.wasm':'application/wasm','.gz':'application/gzip','.csv':'text/csv','.pdf':'application/pdf'};
+  server=http.createServer((req,res)=>{
+    try{
+      const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+      const filename=path.resolve(root,'.'+(pathname==='/'?'/index.html':pathname));
+      if(!filename.startsWith(root+path.sep)||!fs.statSync(filename).isFile())throw Error('not found');
+      res.writeHead(200,{'Content-Type':types[path.extname(filename)]||'application/octet-stream'});
+      fs.createReadStream(filename).pipe(res);
+    }catch{res.writeHead(404);res.end('Not found');}
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   url = 'http://127.0.0.1:' + server.address().port;
@@ -22,9 +30,12 @@ after(async () => {
 async function setup(t) {
   const page = await browser.newPage();
   t.after(() => page.close());
-  const errors = [];
+  const errors = [], external = [];
   page.on('pageerror', e => errors.push(e.message));
+  page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(url+'/'))external.push(r.url());});
+  t.after(()=>assert.deepEqual(external,[]));
   t.after(() => assert.deepEqual(errors, []));
+  await page.route('**/*',route=>{const target=route.request().url();if(/^https?:/.test(target)&&!target.startsWith(url+'/'))return route.abort();return route.continue();});
   await page.goto(url);
   return page;
 }
@@ -105,7 +116,8 @@ test('barcode and media selection are local and clearly marked', async t => {
   await p.click('#lookupBarcode');
   assert.match(await p.textContent('#scanMessage'),/Found Turkey/);
   await p.locator('#invoicePhoto').setInputFiles({name:'sample.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
-  assert.match(await p.textContent('#photoStatus'),/no data was imported or uploaded/i);
+  assert.match(await p.textContent('#photoStatus'),/Ready for local extraction/);
+  assert.equal(await p.locator('#pendingRows .list').count(),0);
 });
 
 test('the synthetic demo is isolated from an existing workspace', async t => {
@@ -117,4 +129,75 @@ test('the synthetic demo is isolated from an existing workspace', async t => {
   await p.selectOption('#profile','default');
   assert.match(await p.textContent('#invList'),/My saved ingredient/);
   assert.doesNotMatch(await p.textContent('#invList'),/Sub rolls/);
+});
+
+const {makePdf,pdfStream}=require('../scripts/invoice-fixtures.cjs');
+async function sampleImage(p, format='png'){
+ return Buffer.from(await p.evaluate(format=>{
+  const canvas=document.createElement('canvas');canvas.width=1100;canvas.height=420;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='black';ctx.font='44px monospace';
+  ctx.fillText('SYNTHETIC INVOICE',45,82);ctx.fillText('Turkey breast 10 lb 48.00',45,170);ctx.fillText('Cheddar cheese 10 lb 42.00',45,250);
+  return canvas.toDataURL('image/'+format,0.96).split(',')[1];
+ },format),'base64');
+}
+function scannedPdf(jpeg){
+ return makePdf([
+  '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>',
+  pdfStream(jpeg,'/Type /XObject /Subtype /Image /Width 1100 /Height 420 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode'),
+  pdfStream('q 550 0 0 210 30 550 cm /Im1 Do Q')
+ ]);
+}
+async function extractInvoice(p,name,mime,buffer){
+ await p.click('#tabImport');
+ await p.locator('#invoicePhoto').setInputFiles({name,mimeType:mime,buffer});
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
+ const status=await p.textContent('#photoStatus');
+ assert.doesNotMatch(status,/could not finish|cancelled/i,status);
+}
+test('text PDF is read locally and unchecked until reviewed and approved', {timeout:150000}, async t=>{
+ const p=await setup(t);
+ await extractInvoice(p,'invoice.pdf','application/pdf',fs.readFileSync(path.join(__dirname,'..','dist','examples','sample-invoice.pdf')));
+ assert.match(await p.textContent('#photoStatus'),/Selectable PDF text/);
+ assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast 10 lb 48.00/);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+ assert.equal(await p.locator('#pendingRows .list').count(),0);
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ await p.click('#stageInvoice');
+ assert.equal(await p.locator('#pendingRows .list').count(),1);
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'),/No ingredients yet/);
+ await p.click('#tabImport');
+ const accept=d=>d.accept();p.on('dialog',accept);
+ await p.click('#applyUpdates');p.off('dialog',accept);
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$48\.00/s);
+});
+test('English OCR reads a synthetic photo without external network requests', {timeout:150000}, async t=>{
+ const p=await setup(t);const image=await sampleImage(p);
+ await extractInvoice(p,'invoice.png','image/png',image);
+ assert.match(await p.textContent('#photoStatus'),/English image OCR/);
+ assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast\s+10\s+lb\s+48\.00/i);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+});
+test('scanned PDF pages fall back to local OCR', {timeout:150000}, async t=>{
+ const p=await setup(t);const image=await sampleImage(p,'jpeg');
+ await extractInvoice(p,'scan.pdf','application/pdf',scannedPdf(image));
+ assert.match(await p.textContent('#photoStatus'),/scanned-PDF OCR/);
+ assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast\s+10\s+lb\s+48\.00/i);
+});
+test('pasted/manual invoice draft cannot cross workspaces or change inventory', async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ await p.fill('#extractedText','Turkey breast 10 lb 48.00');
+ await p.click('#suggestInvoice');
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),1);
+ await p.locator('#invoiceDrafts input[type=checkbox]').check();
+ p.once('dialog',d=>d.accept('Other kitchen'));
+ await p.click('#newProfile');await p.click('#tabImport');
+ assert.equal(await p.locator('#extractedText').inputValue(),'');
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),0);
+ assert.equal(await p.locator('#pendingRows .list').count(),0);
 });

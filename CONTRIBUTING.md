@@ -6,10 +6,10 @@ Practical bug reports and incremental contributions are welcome.
 ## Start here
 
 1. Fork and clone this repository.
-2. Run `python3 -m http.server 8000`, open http://localhost:8000, and select
+2. Run `npm install`, `npm run build`, and `npm start`; open http://localhost:8000, and select
    **Try demo kitchen**.
 3. Run `npm test` (requires Node, no dependency installation).
-4. For browser changes, run `npm install`, `npx playwright install chromium`,
+4. For browser changes, run `npm run build`, `npx playwright install chromium`,
    and `npm run test:browser`.
 5. Run `npm run build` and check the contents of `dist/`.
 

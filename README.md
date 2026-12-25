@@ -4,7 +4,7 @@ A local-first, browser-based food costing tool for independent kitchens, delis,
 and small food businesses. Record bulk ingredient purchases once, build recipes
 from that inventory, and recalculate menu costs as supplier prices change.
 
-**Status:** early prototype (v0.4.3), based on the October 2026 v4.1 build.
+**Status:** early prototype (v0.5.0), based on the October 2026 v4.1 build.
 This is not a production accounting or point-of-sale system.
 
 ## Try the live demo
@@ -19,21 +19,28 @@ real business data is required. Demo changes are stored only in your browser.
 
 ## Run locally
 
-No backend, API key, database, or frontend build is required. Select **Try demo kitchen** to load synthetic sample ingredients and a recipe in a fresh local workspace without overwriting any existing data.
+No backend, API key or database is required. Build the static app once to
+include its self-hosted PDF/OCR libraries and English language data.
 
 ```sh
-python3 -m http.server 8000
+npm install
+npm run build
+npm start
 ```
 
-Open http://localhost:8000 in a modern browser. A static HTTPS host is recommended
-for camera scanning and persistent browser storage on mobile. Keep exported
-backups: inventory and recipes live in the current browser, not a cloud account.
+Open http://localhost:8000. A static HTTPS host is recommended for camera
+scanning and browser storage. Choose **Try demo kitchen** to create synthetic
+sample ingredients and a recipe in a new workspace without overwriting data.
+Keep exported backups: inventory and recipes live in the current browser,
+not a cloud account.
 
 ## Static deploy
 
-Run `npm run build` to generate a minimal `dist/` directory with the calculator,
-license, and synthetic CSV example. Serve that folder on a static HTTPS host.
-The build does not install dependencies or contact external services.
+`npm run build` copies the calculator, scripts, synthetic PDF and CSV examples,
+and pinned third-party assets into `dist/`. Serve that folder on a static
+HTTPS host. The build itself needs installed npm dependencies but does not
+fetch external assets. PDF/OCR libraries and language assets load from your
+own site only when used.
 
 ## Features
 
@@ -44,9 +51,34 @@ The build does not install dependencies or contact external services.
   food contribution margin. Contribution excludes labor, rent, taxes, fees and
   other overhead and is **not** net profit.
 - Supplier CSV import with explicit review and approval before inventory changes.
+- Photo/PDF preview: selectable PDF text extraction and English OCR for photos and scanned PDF pages. Editable suggestions require review before inventory changes.
 - Local barcode matching; camera scanning requires a browser with BarcodeDetector
   support and camera permission. No external product-price lookup.
 - Independent local workspaces and JSON backup import/export.
+
+## Invoice import preview
+
+1. Open **Import & Scan**, then choose a PDF, PNG, JPEG or WebP invoice.
+   A synthetic downloadable PDF is linked in the importer.
+2. Select **Extract invoice locally** or paste text manually.
+3. Inspect the extracted text and suggestions. Edit ingredient names, bulk
+   quantities, units, line totals in USD, and usable yields. Check only verified
+   lines; add missing items manually.
+4. Send checked lines to inventory review, verify matches, and confirm the
+   final update. No inventory changes occur before this approval.
+
+The parser recognizes clear lines such as `Turkey breast 10 lb 48.00` and
+`Cheddar cheese 10 lb 4.20 42.00` (quantity, unit, unit price, total).
+Inconsistent totals, pack multipliers such as 2 x 5 lb, and unsupported case
+units are not guessed. Invoices vary; expect some missing or incorrect OCR
+suggestions and always compare with the original document. Yield defaults to 100%.
+
+Limits: files up to 12 MB, PDFs up to 5 pages, English OCR only. Scanned pages
+with little selectable text fall back to OCR; mixed text/image pages may need a
+separate screenshot/photo. Large images are downscaled to bound browser memory.
+The first OCR use downloads same-origin engine/model assets; recognition
+happens on-device. No invoice, extracted text, or photo is sent to a server.
+Raw invoice data and drafts are not saved; changing workspaces clears them.
 
 ## Example
 
@@ -63,6 +95,7 @@ Yield is a percentage; barcode is optional.
 ```sh
 npm test
 npm install
+npm run build
 npx playwright install chromium
 npm run test:browser
 ```
@@ -75,13 +108,13 @@ Playwright's bundled Chromium.
 ## Roadmap
 
 - [ ] Strengthen CSV validation, backup schema/versioning, and duplicate handling.
-- [ ] Implement secure PDF/image invoice extraction with human review.
+- [x] Initial local PDF/image invoice extraction with human review.
+- [ ] Improve recognition for supplier layouts, multi-pack units, and mixed text/image PDFs.
 - [ ] Add more accessibility, mobile-device, and browser compatibility tests.
 - [ ] Evaluate optional authenticated cloud sync with clear privacy controls.
 
-PDF/image selection currently shows the selected filename only. No OCR or PDF
-extraction, cloud sync, account authentication, or external API calls are
-implemented. Do not commit real invoices, backup data, supplier details, or
+Invoice extraction remains an early preview. Cloud sync, account authentication,
+and external product/price APIs are not implemented. Do not commit real invoices, backup data, supplier details, or
 credentials to this repository.
 
 ## Contributing
@@ -91,4 +124,4 @@ Security issues should be reported as described in [SECURITY.md](SECURITY.md).
 
 Bug reports and small, tested changes are welcome. Include reproducible steps
 and synthetic example data. Please avoid sharing private business records.
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the PDF and OCR dependencies.

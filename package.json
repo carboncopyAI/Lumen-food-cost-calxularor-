@@ -1,9 +1,22 @@
 {
   "name": "lumen-cost-engine",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "private": true,
   "description": "Local-first ingredient, recipe and menu cost calculator",
-  "scripts": { "test": "node --test tests/core.test.cjs", "test:browser": "node --test tests/app.test.cjs", "start": "python3 -m http.server 8000", "build": "node scripts/build-static.cjs" },
-  "devDependencies": { "playwright": "1.62.1" },
-  "license": "MIT"
+  "scripts": {
+    "test": "node --test tests/core.test.cjs",
+    "test:browser": "node --test tests/app.test.cjs",
+    "start": "python3 -m http.server 8000 --directory dist",
+    "build": "node scripts/build-static.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "pdfjs-dist": "5.6.205",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0",
+    "@tesseract.js-data/eng": "1.0.0"
+  }
 }

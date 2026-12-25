@@ -1,8 +1,12 @@
 # Security and privacy
 
 This project runs locally in a browser. Currently supported data consists of
-local workspace records, imported CSV files, and backups. It has no backend,
-accounts, external pricing lookup, or cloud invoice extraction.
+local workspace records, CSV import, locally processed invoice PDFs/images,
+and backups. It has no backend, accounts, external pricing lookup, or cloud
+invoice extraction. PDF and OCR assets are self-hosted; no invoice bytes are
+sent to a remote service. Raw invoice text and drafts are held in memory and
+cleared on workspace changes. OCR can misread critical values; all extracted
+lines require user review before inventory writes.
 
 Never upload real invoices, private backup files, credentials, or customer
 records in public issues or pull requests.
