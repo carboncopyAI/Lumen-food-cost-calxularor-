@@ -16,6 +16,7 @@
   const qty = '(\\d+(?:\\.\\d+)?)';
   const money = '(\\$?\\s*(?:\\d{1,3}(?:,\\d{3})+|\\d+)\\.\\d{2})';
   const single = new RegExp('^(.+?)\\s+'+qty+'\\s+('+unitPatterns+')\\.?\\s+'+money+'\\s*$','i');
+  const pack = new RegExp('^(.+?)\\s+'+qty+'\\s+(cases?|cs|packs?|pk|boxes?)\\s+(?:(\\d+)\\s*[x×]\\s*)?'+qty+'\\s+('+unitPatterns+')\\.?\\s+'+money+'(?:\\s+'+money+')?\\s*$','i');
   const double = new RegExp('^(.+?)\\s+'+qty+'\\s+('+unitPatterns+')\\.?\\s+'+money+'\\s+'+money+'\\s*$','i');
   function canonicalUnit(value) {
     const key=String(value||'').trim().toLowerCase().replace(/\s+/g,' ').replace(/\.$/,'');
@@ -29,6 +30,34 @@
       !!canonicalUnit(row.unit) && String(row.yield).trim()!=='' &&
       Number.isFinite(Number(row.yield)) && Number(row.yield)>0 && Number(row.yield)<=100;
   }
+  // A supplier SKU is meaningful only within its explicitly named supplier.
+  function supplierKey(value) { return String(value||'').trim().toLowerCase().replace(/\s+/g,' '); }
+  function skuKey(value) { return String(value||'').trim(); }
+  function nameKey(value) { return String(value||'').trim().toLowerCase().replace(/\s+/g,' '); }
+  function validSku(sku) { return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/.test(skuKey(sku)); }
+  function refs(item) {
+    return Array.isArray(item?.supplierRefs)?item.supplierRefs.filter(r=>r&&typeof r.supplier==='string'&&r.supplier.length<=80&&supplierKey(r.supplier)&&validSku(r.sku)):[];
+  }
+  function hasRef(item,supplier,sku) {
+    return !!supplierKey(supplier)&&validSku(sku)&&refs(item).some(r=>supplierKey(r.supplier)===supplierKey(supplier)&&skuKey(r.sku)===skuKey(sku));
+  }
+  function dimension(unit) {
+    const u=canonicalUnit(unit);
+    if(['oz','lb','g','kg'].includes(u))return 'weight';
+    if(['each','dozen'].includes(u))return 'count';
+    return u?'volume':'';
+  }
+  function compatible(a,b) { return !!dimension(a)&&dimension(a)===dimension(b); }
+  function matchIngredient(row,inventory,supplier='') {
+    const names=inventory.filter(i=>nameKey(i.name)===nameKey(row.name)&&nameKey(row.name));
+    const codes=inventory.filter(i=>hasRef(i,supplier,row.sku));
+    if(codes.length>1||names.length>1||codes.length===1&&names.length===1&&codes[0].id!==names[0].id)
+      return {id:'',reason:'Conflicting or duplicate match. Choose manually.'};
+    const found=codes[0]||names[0];
+    if(!found)return {id:'',reason:'No saved match; create new or choose manually.'};
+    if(!compatible(found.unit,row.unit))return {id:'',reason:'Match has incompatible units. Verify the invoice.'};
+    return {id:found.id,reason:codes.length?'Saved supplier SKU match':'Exact ingredient name match'};
+  }
   function suggestions(text) {
     const rows=[], skipped=[];
     for (const raw of String(text||'').slice(0,200000).split(/\r?\n/).slice(0,1500)) {
@@ -36,15 +65,36 @@
       if(!line)continue;
       if(rows.length>=100)break;
       if(line.length>260||/^(?:invoice|bill to|ship to|subtotal|sub total|total|tax|sales tax|shipping|freight|discount|balance|amount due|payment|credit|date|page|qty|quantity|description|item\s+(?:quantity|qty|description)|unit price|thank you)(?:\s|:|$)/i.test(line))continue;
-      if(/\b\d+\s*[x×]\s*\d+/i.test(line)){skipped.push(line);continue;}
-      let m=double.exec(line), unitPrice=null, total;
-      if(m){unitPrice=number(m[4]);total=number(m[5]);if(Math.abs(unitPrice*Number(m[2])-total)>0.03){skipped.push(line);continue}}
-      else {m=single.exec(line);if(m)total=number(m[4]);}
-      if(!m){if(/\d+\.\d{2}\s*$/.test(line))skipped.push(line);continue;}
-      // Reject apparent pack-size strings and financial summary lines instead of guessing.
-      if(/(?:\d\s*[x×]\s*\d|\b(?:cs|case|cases|pack|packs|pk|box|boxes)\b)\s*$/i.test(m[1])){skipped.push(line);continue;}
-      const corrected=/^1bs?$/i.test(m[3]);
-      const row={name:m[1].trim(),qty:Number(m[2]),unit:corrected?'lb':canonicalUnit(m[3]),price:total,yield:100,source:line,warning:corrected?'Possible OCR correction: '+m[3]+' → lb. Verify this unit against the original.':'',approved:false};
+      // Only an explicit tagged SKU is extracted; arbitrary leading numbers can be product descriptions.
+      const tagged=/^SKU\s+([A-Za-z0-9][A-Za-z0-9._/-]{0,63})\s*\|\s*(.+)$/i.exec(line);
+      const body=tagged?tagged[2]:line,sku=tagged?tagged[1]:'';
+      const packed=pack.exec(body);
+      let row;
+      if(packed){
+        const cases=Number(packed[2]),perCase=Number(packed[4]||1),size=Number(packed[5]),unit=canonicalUnit(packed[6]);
+        const total=number(packed[8]||packed[7]);
+        const quantity=cases*perCase*size;
+        // Fractional cases or units, conflicting unit prices, OCR lookalikes and
+        // ambiguous quantities are never inferred for packaged purchases.
+        if(!Number.isSafeInteger(cases)||cases<=0||!Number.isSafeInteger(perCase)||perCase<=0||size<=0||
+          !unit||!Number.isFinite(quantity)||quantity>1e9||
+          (dimension(unit)==='count'&&!Number.isSafeInteger(size))||
+          (packed[8]&&Math.abs(number(packed[7])*cases-total)>0.03)){
+          skipped.push(line);continue;
+        }
+        const packInfo=cases+' '+packed[3]+' × '+perCase+' × '+size+' '+unit+' = '+Number(quantity.toPrecision(12))+' '+unit;
+        row={name:packed[1].trim(),qty:Number(quantity.toPrecision(12)),unit,price:total,yield:100,sku,source:line,
+          packInfo,warning:'Explicit pack conversion: '+packInfo+'. Verify the pack size and line total.',approved:false};
+      }else{
+        if(/\b\d+\s*[x×]\s*\d+/i.test(body)){skipped.push(line);continue;}
+        let m=double.exec(body),total;
+        if(m){total=number(m[5]);if(Math.abs(number(m[4])*Number(m[2])-total)>0.03){skipped.push(line);continue}}
+        else {m=single.exec(body);if(m)total=number(m[4]);}
+        if(!m){if(/\d+\.\d{2}\s*$/.test(body))skipped.push(line);continue;}
+        if(/(?:\d\s*[x×]\s*\d|\b(?:cs|case|cases|pack|packs|pk|box|boxes)\b)\s*$/i.test(m[1])){skipped.push(line);continue;}
+        const corrected=/^1bs?$/i.test(m[3]);
+        row={name:m[1].trim(),qty:Number(m[2]),unit:corrected?'lb':canonicalUnit(m[3]),price:total,yield:100,sku,source:line,warning:corrected?'Possible OCR correction: '+m[3]+' → lb. Verify this unit against the original.':'',approved:false};
+      }
       if(valid(row))rows.push(row);else skipped.push(line);
     }
     return {rows,skipped:skipped.slice(0,100)};
@@ -70,5 +120,5 @@
       return line.trim();
     }).filter(Boolean).join('\n');
   }
-  return {canonicalUnit,valid,suggestions,pdfLines};
+  return {canonicalUnit,valid,suggestions,pdfLines,compatible,matchIngredient,validSku,supplierKey,skuKey,refs,hasRef};
 });

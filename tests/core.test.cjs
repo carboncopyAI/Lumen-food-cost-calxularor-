@@ -173,3 +173,52 @@ test('OCR lookalike unit correction is explicitly warned and remains unchecked',
  assert.match(result.rows[0].warning,/Possible OCR correction/);
  assert.match(result.rows[0].source,/10 1b/);
 });
+
+test('explicit case counts and nested pack sizes convert to purchased base quantity', () => {
+ const result=InvoiceCore.suggestions('SKU TRK-10 | Turkey breast 2 cases 6 x 5 lb 60.00 120.00\nSub rolls 2 cases 24 each 36.00\nOil 3 boxes 2 × 1 gal 30.00\nCream 2 packs 1.5 L 9.00');
+ assert.deepEqual(result.rows.map(r=>[r.name,r.sku,r.qty,r.unit,r.price,r.approved]),[
+  ['Turkey breast','TRK-10',60,'lb',120,false],['Sub rolls','',48,'each',36,false],
+  ['Oil','',6,'gal',30,false],['Cream','',3,'L',9,false]
+ ]);
+ assert.match(result.rows[0].warning,/Verify the pack size/);
+ assert.match(result.rows[0].packInfo,/= 60 lb/);
+});
+test('case parsing rejects unclear pack sizes, conflicting total and invalid counts', () => {
+ const result=InvoiceCore.suggestions('Chips 4 cases 20.00\nTurkey 2 x 5 lb 48.00\nTurkey 2 cases 6 x 5 lb 60.00 119.00\nRolls 1.5 cases 24 each 36.00\nRolls 2 cases 0 x 24 each 36.00\nRolls 2 cases 1.5 each 36.00\nTurkey 2 cases 6 x 5 1b 120.00');
+ assert.equal(result.rows.length,0);
+ assert.equal(result.skipped.length,7);
+});
+test('supplier SKU matching is scoped, exact, compatible and conflict-aware', ()=>{
+ const inv=[{id:'a',name:'Turkey breast',unit:'lb',supplierRefs:[{supplier:'Demo Foods',sku:'TRK-10'}]},
+  {id:'b',name:'Cheddar cheese',unit:'lb',supplierRefs:[{supplier:'Other Foods',sku:'TRK-10'}]}];
+ const match=(row,supplier='Demo Foods',inventory=inv)=>InvoiceCore.matchIngredient(row,inventory,supplier);
+ assert.equal(match({name:'Deli Turkey',sku:'TRK-10',unit:'oz'}).id,'a');
+ assert.equal(match({name:'Deli Turkey',sku:'TRK-10',unit:'lb'},'Other Foods').id,'b');
+ assert.equal(match({name:'Deli Turkey',sku:'TRK-10',unit:'lb'},'Unknown').id,'');
+ assert.equal(match({name:'Deli Turkey',sku:'trk-10',unit:'lb'}).id,'');
+ assert.equal(match({name:' TURKEY   BREAST ',unit:'kg'}).id,'a');
+ assert.match(match({name:'Cheddar cheese',sku:'TRK-10',unit:'lb'}).reason,/Conflicting/);
+ assert.match(match({name:'Turkey breast',unit:'each'}).reason,/incompatible/);
+ assert.match(match({name:'Turkey breast',unit:'lb'},'Demo Foods',[...inv,{...inv[0],id:'c'}]).reason,/duplicate/);
+});
+test('invoice update preserves saved ingredient identity and unedited yield, then remembers a verified SKU',()=>{
+ const {engine,ids}=setup();
+ engine.setInventory([ingredient]);engine.setMenu([recipe]);
+ engine.setPending([{invoice:true,existingId:'turkey',name:'Prepped turkey',unit:'lb',qty:20,price:100,yield:100,approved:true,
+   supplier:'Demo Foods',sku:'TRK-10',remember:true}]);
+ ids.get('applyUpdates').onclick();
+ const saved=engine.getInventory()[0];
+ assert.equal(saved.name,'Turkey');assert.equal(saved.yield,80);assert.equal(saved.qty,20);
+ assert.equal(engine.compute(recipe).each,1.5625);
+ assert.equal(InvoiceCore.hasRef(saved,'demo foods','TRK-10'),true);
+});
+test('conflicting SKU assignment or unresolved match cannot change inventory',()=>{
+ const {engine,ids,messages}=setup();
+ const existing={...ingredient,supplierRefs:[{supplier:'Demo Foods',sku:'TRK-10'}]};
+ engine.setInventory([existing]);
+ const draft={invoice:true,existingId:'',name:'New turkey',unit:'lb',qty:20,price:100,yield:100,approved:true,supplier:'Demo Foods',sku:'TRK-10'};
+ engine.setPending([{...draft,remember:true}]);ids.get('applyUpdates').onclick();
+ assert.match(messages.at(-1),/SKU already exists/);assert.equal(engine.getInventory().length,1);
+ engine.setPending([{...draft,unresolved:true}]);ids.get('applyUpdates').onclick();
+ assert.match(messages.at(-1),/Choose an inventory match/);assert.equal(engine.getInventory().length,1);
+});

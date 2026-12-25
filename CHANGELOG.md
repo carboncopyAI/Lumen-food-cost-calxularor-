@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — supplier case and SKU review
+
+- Convert explicitly labeled case/pack quantities and verify optional per-case prices against line totals.
+- Add optional supplier and SKU fields, opt-in local SKU matching, and a synthetic case sample.
+- Prevent ambiguous or incompatible automatic matches; preserve saved ingredient identity and yield on invoice updates.
+- Show comparable usable-unit costs before approval; allow removal of saved supplier codes.
+- Expand core and browser regression coverage.
+
 ## 0.5.0 — invoice extraction preview
 
 - Add on-device selectable PDF text extraction and English OCR for photos and scanned PDFs.

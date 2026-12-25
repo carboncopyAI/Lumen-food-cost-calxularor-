@@ -207,3 +207,48 @@ test('pasted/manual invoice draft cannot cross workspaces or change inventory', 
  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),0);
  assert.equal(await p.locator('#pendingRows .list').count(),0);
 });
+
+test('supplier case sample converts quantities and updates a recipe while preserving saved yield and identity',async t=>{
+ const p=await setup(t);
+ await p.click('#demoProfile');
+ await p.click('#tabImport');await p.click('#tryPackSample');
+ assert.equal(await p.locator('#invoiceDraft-0-qty').inputValue(),'20');
+ assert.equal(await p.locator('#invoiceDraft-1-qty').inputValue(),'48');
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#pendingRows'),/Exact ingredient name match/);
+ assert.match(await p.textContent('#pendingRows'),/20 lb · 80% usable/);
+ assert.equal(await p.locator('#rememberSku-0').isChecked(),false);
+ await p.check('#rememberSku-0');
+ const accept=d=>d.accept();p.on('dialog',accept);
+ await p.click('#applyUpdates');p.off('dialog',accept);
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$100\.00 for 20 lb · 80% usable.*Demo Foods \/ TRK-10/s);
+ await p.click('#tabMenu');
+ assert.match(await p.textContent('#menuList'),/Turkey cheddar sandwich.*\$3\.09/s);
+ await p.reload();await p.click('#tabImport');
+ await p.fill('#invoiceSupplier','Demo Foods');
+ await p.fill('#extractedText','SKU TRK-10 | Deli sliced turkey 2 cases 2 x 5 lb 120.00');
+ await p.click('#suggestInvoice');await p.locator('#invoiceDrafts input[type=checkbox]').check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#pendingRows'),/Saved supplier SKU match/);
+ assert.match(await p.textContent('#pendingRows'),/updates Turkey breast/);
+ await p.click('#tabInv');
+ assert.doesNotMatch(await p.textContent('#invList'),/Deli sliced turkey/);
+});
+test('ambiguous or incompatible matches require explicit resolution; drafts remain isolated',async t=>{
+ const p=await setup(t);await ingredient(p,'Turkey breast');
+ await p.click('#tabImport');await p.fill('#extractedText','Turkey breast 2 cases 24 each 36.00');
+ await p.click('#suggestInvoice');await p.locator('#invoiceDrafts input[type=checkbox]').check();await p.click('#stageInvoice');
+ assert.match(await p.textContent('#pendingRows'),/incompatible units/);
+ assert.equal(await p.locator('#pendingMatch-0').inputValue(),'__choose__');
+ assert.equal(await p.locator('#pendingMatch-0 option').count(),2);
+ const dialog=p.waitForEvent('dialog');
+ await Promise.all([p.click('#applyUpdates'),dialog.then(async d=>{assert.match(d.message(),/Choose an inventory match/);await d.accept()})]);
+ await p.click('#tabInv');assert.match(await p.textContent('#invList'),/\$48\.00 for 10 lb/);
+ await p.click('#tabImport');await p.fill('#invoiceSupplier','Demo Foods');
+ p.once('dialog',d=>d.accept('Different kitchen'));await p.click('#newProfile');await p.click('#tabImport');
+ assert.equal(await p.locator('#invoiceSupplier').inputValue(),'');
+ assert.equal(await p.locator('#pendingRows .list').count(),0);
+});

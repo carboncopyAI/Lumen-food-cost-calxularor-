@@ -5,7 +5,7 @@ local workspace records, CSV import, locally processed invoice PDFs/images,
 and backups. It has no backend, accounts, external pricing lookup, or cloud
 invoice extraction. PDF and OCR assets are self-hosted; no invoice bytes are
 sent to a remote service. Raw invoice text and drafts are held in memory and
-cleared on workspace changes. OCR can misread critical values; all extracted
+cleared on workspace changes. Optional supplier names and SKU-to-ingredient mappings are saved only after explicit final approval; these local mappings are part of inventory backups and can be removed from the ingredient card. OCR can misread critical values; all extracted
 lines require user review before inventory writes.
 
 Never upload real invoices, private backup files, credentials, or customer

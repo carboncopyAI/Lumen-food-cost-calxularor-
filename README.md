@@ -4,7 +4,7 @@ A local-first, browser-based food costing tool for independent kitchens, delis,
 and small food businesses. Record bulk ingredient purchases once, build recipes
 from that inventory, and recalculate menu costs as supplier prices change.
 
-**Status:** early prototype (v0.5.0), based on the October 2026 v4.1 build.
+**Status:** early prototype (v0.6.0), based on the October 2026 v4.1 build.
 This is not a production accounting or point-of-sale system.
 
 ## Try the live demo
@@ -52,6 +52,7 @@ own site only when used.
   other overhead and is **not** net profit.
 - Supplier CSV import with explicit review and approval before inventory changes.
 - Photo/PDF preview: selectable PDF text extraction and English OCR for photos and scanned PDF pages. Editable suggestions require review before inventory changes.
+- Explicit case/pack conversion and opt-in supplier SKU matching, with existing ingredient identity and usable yield preserved by default.
 - Local barcode matching; camera scanning requires a browser with BarcodeDetector
   support and camera permission. No external product-price lookup.
 - Independent local workspaces and JSON backup import/export.
@@ -69,8 +70,24 @@ own site only when used.
 
 The parser recognizes clear lines such as `Turkey breast 10 lb 48.00` and
 `Cheddar cheese 10 lb 4.20 42.00` (quantity, unit, unit price, total).
-Inconsistent totals, pack multipliers such as 2 x 5 lb, and unsupported case
-units are not guessed. A common OCR lookalike (1b for lb) is flagged as a possible correction, with the original text visible and the line unchecked. Invoices vary; expect some missing or incorrect OCR
+Explicitly labeled case/pack lines are also supported:
+- `Turkey breast 2 cases 6 x 5 lb 60.00 120.00` (60 lb total; optional per-case price must reconcile).
+- `Sub rolls 2 cases 24 each 36.00` (48 rolls).
+- `SKU TRK-10 | Turkey breast 2 cases 2 x 5 lb 100.00` (20 lb total).
+
+Try **Try supplier case sample** for synthetic data. Enter a supplier name and an optional
+SKU (tag the line as above, or enter it in the editable suggestion). During final review,
+select **Remember verified supplier SKU** only for a verified match. Later imports can
+match the same exact code within that supplier and workspace, even if descriptions change.
+Exact normalized ingredient names are also suggested. Conflicting, duplicate or
+incompatible matches require explicit selection. Existing ingredient names and usable
+yield are retained unless the user explicitly edits the draft yield; new ingredients
+default to 100%. Supplier mappings are stored locally with inventory and included in
+backups; use **Forget supplier codes** on an ingredient to remove them.
+
+Inconsistent line totals, unlabeled multipliers such as 2 x 5 lb, or unsupported formats
+are not guessed. This is a generic explicit-layout parser, not a verified parser for
+specific real suppliers.  A common OCR lookalike (1b for lb) is flagged as a possible correction, with the original text visible and the line unchecked. Invoices vary; expect some missing or incorrect OCR
 suggestions and always compare with the original document. Yield defaults to 100%.
 
 Limits: files up to 12 MB, PDFs up to 5 pages, English OCR only. Scanned pages
@@ -109,7 +126,8 @@ Playwright's bundled Chromium.
 
 - [ ] Strengthen CSV validation, backup schema/versioning, and duplicate handling.
 - [x] Initial local PDF/image invoice extraction with human review.
-- [ ] Improve recognition for supplier layouts, multi-pack units, and mixed text/image PDFs.
+- [x] Explicit case and multi-pack quantities; user-approved supplier SKU matching.
+- [ ] Validate real supplier layouts, including case-price columns and mixed text/image PDFs.
 - [ ] Add more accessibility, mobile-device, and browser compatibility tests.
 - [ ] Evaluate optional authenticated cloud sync with clear privacy controls.
 
