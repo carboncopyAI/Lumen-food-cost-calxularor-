@@ -7,6 +7,16 @@ from that inventory, and recalculate menu costs as supplier prices change.
 **Status:** early prototype (v0.4.3), based on the October 2026 v4.1 build.
 This is not a production accounting or point-of-sale system.
 
+## Try the live demo
+
+**[Launch Lumen Cost Engine](https://lumen-cost-engine-demo.onrender.com/)**
+
+Choose **Try demo kitchen** to see a sample turkey cheddar sandwich and its
+ingredient costs, suggested price, and food contribution margin. No login or
+real business data is required. Demo changes are stored only in your browser.
+
+[Automated test results](https://github.com/carboncopyAI/Lumen-food-cost-calxularor-/actions/workflows/test.yml)
+
 ## Run locally
 
 No backend, API key, database, or frontend build is required. Select **Try demo kitchen** to load synthetic sample ingredients and a recipe in a fresh local workspace without overwriting any existing data.

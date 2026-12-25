@@ -5,7 +5,12 @@
 - Add a synthetic demo kitchen with a preconfigured recipe in a new workspace.
 - Add a dependency-free static build and contribution/security guidelines.
 - Guard against stale camera permission requests when switching workspaces or tabs.
-- Expand core and optional real-browser regression tests.
+- Expand core and real-browser regression tests.
+- Add a GitHub Actions workflow for core tests, static build and Chromium tests.
+- Deploy the public demo and link it from the README.
+
+Validation: nine core regression tests and the Chromium test job passed in GitHub
+Actions. The live demo was also opened and its synthetic recipe verified in a browser.
 
 ## 0.4.2 — 2026-12-25
 
