@@ -1,9 +1,9 @@
 {
   "name": "lumen-cost-engine",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "Local-first ingredient, recipe and menu cost calculator",
-  "scripts": { "test": "node --test tests/core.test.cjs", "test:browser": "node --test tests/app.test.cjs", "start": "python3 -m http.server 8000" },
-  "devDependencies": { "playwright": "^1.51.1" },
+  "scripts": { "test": "node --test tests/core.test.cjs", "test:browser": "node --test tests/app.test.cjs", "start": "python3 -m http.server 8000", "build": "node scripts/build-static.cjs" },
+  "devDependencies": { "playwright": "1.62.1" },
   "license": "MIT"
 }

@@ -4,12 +4,12 @@ A local-first, browser-based food costing tool for independent kitchens, delis,
 and small food businesses. Record bulk ingredient purchases once, build recipes
 from that inventory, and recalculate menu costs as supplier prices change.
 
-**Status:** early prototype (v0.4.2), based on the October 2026 v4.1 build.
+**Status:** early prototype (v0.4.3), based on the October 2026 v4.1 build.
 This is not a production accounting or point-of-sale system.
 
 ## Run locally
 
-No backend, API key, database, or frontend build is required.
+No backend, API key, database, or frontend build is required. Select **Try demo kitchen** to load synthetic sample ingredients and a recipe in a fresh local workspace without overwriting any existing data.
 
 ```sh
 python3 -m http.server 8000
@@ -18,6 +18,12 @@ python3 -m http.server 8000
 Open http://localhost:8000 in a modern browser. A static HTTPS host is recommended
 for camera scanning and persistent browser storage on mobile. Keep exported
 backups: inventory and recipes live in the current browser, not a cloud account.
+
+## Static deploy
+
+Run `npm run build` to generate a minimal `dist/` directory with the calculator,
+license, and synthetic CSV example. Serve that folder on a static HTTPS host.
+The build does not install dependencies or contact external services.
 
 ## Features
 
@@ -69,6 +75,9 @@ implemented. Do not commit real invoices, backup data, supplier details, or
 credentials to this repository.
 
 ## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local development and review guidelines.
+Security issues should be reported as described in [SECURITY.md](SECURITY.md).
 
 Bug reports and small, tested changes are welcome. Include reproducible steps
 and synthetic example data. Please avoid sharing private business records.

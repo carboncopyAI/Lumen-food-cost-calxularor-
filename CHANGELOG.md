@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3 — 2026-12-25
+
+- Add a synthetic demo kitchen with a preconfigured recipe in a new workspace.
+- Add a dependency-free static build and contribution/security guidelines.
+- Guard against stale camera permission requests when switching workspaces or tabs.
+- Expand core and optional real-browser regression tests.
+
 ## 0.4.2 — 2026-12-25
 
 - Restore the October v4.1 prototype as the initial public source.

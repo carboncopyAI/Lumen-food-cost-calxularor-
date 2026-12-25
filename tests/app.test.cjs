@@ -107,3 +107,14 @@ test('barcode and media selection are local and clearly marked', async t => {
   await p.locator('#invoicePhoto').setInputFiles({name:'sample.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
   assert.match(await p.textContent('#photoStatus'),/no data was imported or uploaded/i);
 });
+
+test('the synthetic demo is isolated from an existing workspace', async t => {
+  const p = await setup(t);
+  await ingredient(p, 'My saved ingredient');
+  await p.click('#demoProfile');
+  assert.match(await p.textContent('#menuList'),/Turkey cheddar sandwich/);
+  assert.match(await p.textContent('#menuList'),/\$3\.03/);
+  await p.selectOption('#profile','default');
+  assert.match(await p.textContent('#invList'),/My saved ingredient/);
+  assert.doesNotMatch(await p.textContent('#invList'),/Sub rolls/);
+});

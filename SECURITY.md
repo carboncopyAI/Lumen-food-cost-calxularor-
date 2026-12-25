@@ -1,0 +1,26 @@
+# Security and privacy
+
+This project runs locally in a browser. Currently supported data consists of
+local workspace records, imported CSV files, and backups. It has no backend,
+accounts, external pricing lookup, or cloud invoice extraction.
+
+Never upload real invoices, private backup files, credentials, or customer
+records in public issues or pull requests.
+
+## Reporting issues
+
+If you find a security vulnerability, use private vulnerability reporting
+through the repository Security tab if it is enabled. Otherwise open a public
+issue requesting a private contact channel, **without sensitive details or
+exploit information**. Include minimal reproducible details through the private
+channel once available.
+
+## Limitations
+
+Browser storage is not encrypted by the app and is not an authentication
+boundary. Device/browser access and storage clearing can expose or remove
+local data. Export backups to a trusted location. CSV imports require explicit
+user review before changes are applied. The demo uses synthetic data only.
+
+There is no production security guarantee. Report issues against the latest
+main branch; fixes are best-effort during prototype development.

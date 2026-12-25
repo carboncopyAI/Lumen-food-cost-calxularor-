@@ -42,7 +42,7 @@ function setup() {
   assert.ok(script.includes(marker));
   vm.runInContext(script.replace(marker, `renderI();renderM();
     globalThis.engine = {cost, compute, parsedCSV, csvRows, renderM,
-      setInventory(value){db.inventory=value}, setMenu(value){db.menu=value},
+      openDemo, setInventory(value){db.inventory=value}, setMenu(value){db.menu=value},
       getInventory(){return db.inventory}, setPending(value){pending=value},
       getPending(){return pending}, resetImport};
     })();`), context);
@@ -129,4 +129,14 @@ test('resetting imports clears pending data before changing workspaces', () => {
   engine.resetImport();
   assert.equal(engine.getPending().length,0);
   assert.equal(ids.get('applyUpdates').disabled,true);
+});
+
+test('demo opens in a new local workspace without overwriting original data', () => {
+  const {engine,ids}=setup();
+  engine.setInventory([ingredient]);
+  engine.openDemo();
+  assert.equal(engine.getInventory().length,3);
+  assert.equal(engine.getInventory()[0].name,'Sub rolls');
+  assert.match(ids.get('menuList').children[0].children[0].children[0].textContent,/Turkey cheddar sandwich/);
+  assert.equal(ids.get('profile').children.length,2);
 });
