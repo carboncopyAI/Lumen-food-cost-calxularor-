@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.4.2 — 2026-12-25
+
+- Restore the October v4.1 prototype as the initial public source.
+- Calculate actual food-cost percentage and food contribution margin.
+- Fix saving/rendering menu entries in strict mode.
+- Reject duplicate CSV inventory matches and prevent pending imports crossing workspaces.
+- Clear stale forms on workspace/backup changes and reject invalid inherited unit names.
+- Add documented setup, synthetic CSV fixture, MIT license, and regression tests.
+
+Validation: eight core tests passed on Node 24. The optional Playwright browser
+suite is included, but the initial development environment had no usable browser
+executable, so browser validation remains outstanding.
