@@ -13,7 +13,7 @@ function put(src,relative){copy(src,path.join(dist,relative));}
 // Publish only explicitly listed application assets and licensed dependencies.
 fs.rmSync(dist,{recursive:true,force:true});
 fs.mkdirSync(dist,{recursive:true});
-for(const file of ['index.html','invoice-core.js','invoice-extract.js','history-core.js','LICENSE','THIRD_PARTY_NOTICES.md','examples/supplier-template.csv']){
+for(const file of ['index.html','invoice-core.js','invoice-extract.js','history-core.js','report-core.js','LICENSE','THIRD_PARTY_NOTICES.md','examples/supplier-template.csv']){
   put(path.join(root,file),file);
 }
 fs.writeFileSync(path.join(dist,'examples/sample-invoice.pdf'),textPdf());

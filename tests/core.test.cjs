@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const vm = require('node:vm');
 const InvoiceCore = require('../invoice-core.js');
 const PriceHistory = require('../history-core.js');
+const ReportCore = require('../report-core.js');
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
@@ -36,7 +37,7 @@ function setup() {
     addEventListener() {}
   };
   const context = vm.createContext({
-    document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory,
+    document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory, ReportCore,
     alert: message => messages.push(message), confirm: () => true
   });
   // Exercise the actual functions inside the prototype, without copying their logic.
@@ -284,4 +285,66 @@ test('CSV import logs only accepted updates and source; no-change reviews do not
  assert.equal(engine.getInventory()[0].priceHistory.length,2);assert.equal(engine.getInventory()[0].priceHistory[1].source,'csv');
  engine.setPending(engine.parsedCSV('name,price,quantity,unit,yield\nTurkey,60,10,lb,80'));ids.get('applyUpdates').onclick();
  assert.equal(engine.getInventory()[0].priceHistory.length,2);
+});
+
+const reportAt='2026-12-25T20:00:00.000Z';
+test('ingredient and menu reports use the same normalized costs as the recipe calculator',()=>{
+ const db={inventory:[ingredient],menu:[recipe]};
+ const ingredients=ReportCore.build('ingredients',db,'Demo','',reportAt);
+ assert.deepEqual(ingredients.rows[0].slice(0,7),['Turkey',48,10,'lb',80,0.375,'oz']);
+ const menu=ReportCore.build('menu',db,'Demo','',reportAt);
+ assert.deepEqual(menu.rows[0],['Sandwich',1,1.5,1.5,6,30,25,5,4.5,75,'At or below target']);
+ const {engine}=setup();engine.setInventory([ingredient]);
+ assert.deepEqual(ReportCore.evaluateRecipe(recipe,db.inventory),engine.compute(recipe));
+});
+test('menu report flags invalid data, above-target recipes and unknown selling prices without fabricated profit',()=>{
+ const db={inventory:[ingredient],menu:[
+  {...recipe,name:'Missing',lines:[{ingredient:'lost',quantity:4,unit:'oz'}]},
+  {...recipe,name:'No price',sell:0},
+  {...recipe,name:'Above target',sell:4},
+  {...recipe,name:'Bad quantity',lines:[{ingredient:'turkey',quantity:'',unit:'oz'}]},
+  {...recipe,name:'Loss',sell:1}
+ ]};
+ const rows=ReportCore.build('menu',db,'Kitchen','',reportAt).rows;
+ const byName=name=>rows.find(r=>r[0]===name);
+ assert.equal(byName('Above target').at(-1),'Above target');
+ assert.equal(byName('Above target')[6],37.5);
+ assert.equal(byName('Missing')[3],null);assert.equal(byName('Missing').at(-1),'Invalid recipe');
+ assert.equal(byName('Bad quantity').at(-1),'Invalid recipe');
+ assert.equal(byName('No price')[3],1.5);assert.equal(byName('No price')[4],null);
+ assert.equal(byName('No price')[8],null);assert.equal(byName('No price')[9],null);
+ assert.equal(byName('No price')[7],5);
+ assert.equal(byName('Loss')[8],-0.5);
+ const malformed={...ingredient,yield:0};
+ assert.equal(ReportCore.evaluateRecipe(recipe,[malformed]).valid,false);
+ assert.equal(ReportCore.evaluateRecipe(recipe,[ingredient,ingredient]).valid,false);
+});
+test('history report exports only matching recorded observations, source and optional supplier',()=>{
+ const updated=PriceHistory.record(ingredient,{...ingredient,price:60},'invoice',reportAt,'Supplier A');
+ const report=ReportCore.build('history',{inventory:[updated,{...ingredient,id:'other',name:'Cheese'}]},'Kitchen','turK',reportAt);
+ assert.equal(report.rows.length,2);
+ assert.deepEqual(report.rows[0],['Turkey',reportAt,'Approved invoice','Supplier A',60,10,'lb',80,0.46875,'oz']);
+ assert.equal(report.rows[1][2],'Prior saved terms (baseline)');
+ assert.equal(ReportCore.build('history',{inventory:[ingredient]},'Kitchen','',reportAt).rows.length,0);
+});
+test('report CSV handles quotes, commas, line breaks, formula-like text and real negative numbers',()=>{
+ const db={inventory:[{...ingredient,name:'\t=SUM(1,2)'}],menu:[{...recipe,name:'"A, B"\nCombo',sell:1}]};
+ const out=ReportCore.csv(ReportCore.build('menu',db,'+Kitchen','',reportAt));
+ assert.ok(out.startsWith('\ufeff'));
+ const {engine}=setup(),parsed=engine.csvRows(out.slice(1));
+ assert.equal(parsed.length,2);
+ assert.equal(parsed[1][0],"'+Kitchen");
+ assert.equal(parsed[1][2],'"A, B"\nCombo');
+ assert.equal(parsed[1][10],'-0.5');
+ const inv=engine.csvRows(ReportCore.csv(ReportCore.build('ingredients',db,'Kitchen','',reportAt)).slice(1));
+ assert.equal(inv[1][2],"'\t=SUM(1,2)");
+});
+test('reports filter by name and retain all matching rows for CSV, with an explicit empty result',()=>{
+ const db={inventory:Array.from({length:201},(_,n)=>({...ingredient,id:String(n),name:'Turkey '+n})),menu:[]};
+ const report=ReportCore.build('ingredients',db,'Kitchen',' TURKEY ',reportAt);
+ assert.equal(report.rows.length,201);
+ const {engine}=setup();
+ assert.equal(engine.csvRows(ReportCore.csv(report).slice(1)).length,202);
+ assert.equal(ReportCore.build('ingredients',db,'Kitchen','cheddar',reportAt).rows.length,0);
+ assert.throws(()=>ReportCore.build('constructor',db,'Kitchen','',reportAt));
 });

@@ -28,5 +28,7 @@ user review before changes are applied. The demo uses synthetic data only.
 
 Price Watch stores up to 100 observations per ingredient in browser storage, including purchase terms, observation timestamps, source and an optional approved invoice supplier label. Backups include this history and the workspace threshold; treat backups as private business data. No background tracking or remote notifications occur.
 
+Report CSVs and printed/PDF reports contain saved workspace business data and are generated locally. They are not posted to a server. Formula-like text in CSV fields is escaped defensively; use care when opening any spreadsheet file, and never share private reports publicly.
+
 There is no production security guarantee. Report issues against the latest
 main branch; fixes are best-effort during prototype development.

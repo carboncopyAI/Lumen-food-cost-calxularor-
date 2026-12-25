@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 — Reports
+
+- Add current ingredient cost, menu food contribution, and ingredient price history reports with local CSV downloads and print/PDF-ready previews.
+- Filter reports by name and include workspace and generation timestamps in exports.
+- Share the recipe evaluator between reports, editor and price watch; flag invalid or unpriced recipes and leave unavailable metrics blank.
+- Escape formula-like text in CSV exports; preserve numeric values. Limit print previews to 200 matching rows while CSV retains all matches.
+- Add core and browser tests for downloads, report scope, print layout and mobile-width previews.
+
 ## 0.7.0 — Price Watch
 
 - Record bounded local price, quantity and yield history from manual edits and approved imports.

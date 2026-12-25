@@ -4,7 +4,7 @@ A local-first, browser-based food costing tool for independent kitchens, delis,
 and small food businesses. Record bulk ingredient purchases once, build recipes
 from that inventory, and recalculate menu costs as supplier prices change.
 
-**Status:** early prototype (v0.7.0), based on the October 2026 v4.1 build.
+**Status:** early prototype (v0.8.0), based on the October 2026 v4.1 build.
 This is not a production accounting or point-of-sale system.
 
 ## Try the live demo
@@ -54,6 +54,7 @@ own site only when used.
 - Photo/PDF preview: selectable PDF text extraction and English OCR for photos and scanned PDF pages. Editable suggestions require review before inventory changes.
 - Explicit case/pack conversion and opt-in supplier SKU matching, with existing ingredient identity and usable yield preserved by default.
 - Local price history (manual, approved CSV and approved invoice changes), configurable normalized cost-increase alerts, and menu food-cost target monitoring.
+- Downloadable CSV and print-friendly reports for saved ingredient costs, recipe food contribution, and price history.
 - Local barcode matching; camera scanning requires a browser with BarcodeDetector
   support and camera permission. No external product-price lookup.
 - Independent local workspaces and JSON backup import/export.
@@ -123,6 +124,33 @@ saving unchanged purchase terms does not duplicate history.
   ingredient deletes its history. Older backups remain supported. There are
   no background alerts, push notifications, cloud sync or actual sales data.
 
+## Reports
+
+Open **Reports** and select a report for the current workspace. Optionally
+filter by ingredient or menu item name (case-insensitive). **Download CSV**
+exports every matching record with the workspace and UTC generation timestamp.
+**Print / Save PDF** opens the browser's system print dialog for up to 200
+matching records; select the browser/OS PDF option if available. Narrow the
+filter or use CSV for larger reports. No reports are uploaded.
+
+- **Ingredient costs:** bulk price, quantity/unit, usable yield and normalized
+  usable-unit cost, latest comparable change and status.
+- **Menu food profitability:** batch/serving cost, saved selling price, target
+  and actual food-cost percentage, calculated target price, food contribution
+  per serving, and food contribution margin. Invalid recipes are flagged;
+  without an actual selling price, price-dependent figures are blank.
+- **Ingredient price history:** recorded UTC timestamps, source, optional
+  supplier, purchase terms and normalized cost. Baselines and synthetic demo
+  observations are labeled.
+
+Reports read saved inventory and recipes only, not pending invoice drafts.
+Menu calculations use the same shared evaluator as the calculator and Price
+Watch. CSV values retain numeric precision; text resembling spreadsheet
+formulas is prefixed with an apostrophe as a defensive measure. Treat exports
+as private business data. These reports estimate food contribution, not
+net profit, accounting records, sales, or historical realized margins.
+Print/PDF availability depends on the browser and operating system.
+
 ## Example
 
 A $48 purchase of 10 lb of an ingredient with 80% usable yield gives 128 usable
@@ -154,6 +182,7 @@ Playwright's bundled Chromium.
 - [x] Initial local PDF/image invoice extraction with human review.
 - [x] Explicit case and multi-pack quantities; user-approved supplier SKU matching.
 - [x] Local ingredient price history, normalized cost-increase watches and food-cost target alerts.
+- [x] Downloadable cost, menu food contribution and price-history reports.
 - [ ] Validate real supplier layouts, including case-price columns and mixed text/image PDFs.
 - [ ] Add more accessibility, mobile-device, and browser compatibility tests.
 - [ ] Evaluate optional authenticated cloud sync with clear privacy controls.

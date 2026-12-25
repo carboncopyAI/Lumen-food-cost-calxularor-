@@ -303,3 +303,55 @@ test('backup restores price history and threshold; manual price edits persist an
  await p.click('#tabInv');await p.locator('#invList button').first().click();await p.click('#saveInv');await p.click('#tabWatch');
  assert.equal(await p.locator('#historyRows .list').count(),2);
 });
+
+test('report downloads are filtered, correctly calculated, and isolated to saved workspace data',async t=>{
+ const p=await setup(t);await p.click('#demoProfile');await p.click('#tabReports');
+ assert.equal(await p.locator('#reportRows .report-record').count(),3);
+ await p.fill('#reportSearch','Turkey');assert.equal(await p.locator('#reportRows .report-record').count(),1);
+ let promise=p.waitForEvent('download');await p.click('#downloadReport');let downloaded=await promise;
+ assert.match(downloaded.suggestedFilename(),/^lumen-ingredient-costs-\d{4}-\d{2}-\d{2}\.csv$/);
+ let data=fs.readFileSync(await downloaded.path(),'utf8');
+ assert.match(data,/"workspace","generated_at_utc","ingredient"/);assert.match(data,/"Turkey breast",48,10,"lb",80,0\.375,"oz",20/);
+ assert.doesNotMatch(data,/Cheddar cheese|Sub rolls/);
+ await p.selectOption('#reportType','menu');assert.match(await p.textContent('#reportRows'),/Turkey cheddar sandwich/);
+ assert.match(await p.textContent('#reportRows'),/Food cost \/ serving\$3\.03/);
+ await p.click('#tabImport');await p.fill('#extractedText','Turkey breast 10 lb 80.00');await p.click('#suggestInvoice');
+ await p.locator('#invoiceDrafts input[type=checkbox]').check();await p.click('#stageInvoice');
+ await p.click('#tabReports');assert.match(await p.textContent('#reportRows'),/Food cost \/ serving\$3\.03/);
+ await p.click('#tabImport');const accept=d=>d.accept();p.on('dialog',accept);await p.click('#applyUpdates');p.off('dialog',accept);
+ await p.click('#tabReports');assert.match(await p.textContent('#reportRows'),/Food cost \/ serving\$4\.03/);
+ promise=p.waitForEvent('download');await p.click('#downloadReport');downloaded=await promise;
+ data=fs.readFileSync(await downloaded.path(),'utf8');assert.match(data,/"Turkey cheddar sandwich",1,4\.025,4\.025,9\.5/);
+ await p.selectOption('#reportType','history');
+ assert.match(await p.textContent('#reportRows'),/Approved invoice/);
+ assert.match(await p.textContent('#reportRows'),/Synthetic demo data/);
+ p.once('dialog',d=>d.accept('Other kitchen'));await p.click('#newProfile');await p.click('#tabReports');
+ assert.equal(await p.locator('#reportSearch').inputValue(),'');assert.equal(await p.locator('#reportType').inputValue(),'ingredients');
+ assert.equal(await p.locator('#reportRows .report-record').count(),0);assert.equal(await p.isDisabled('#downloadReport'),true);
+});
+test('print / PDF action uses report-only print CSS and prints the selected report',async t=>{
+ const p=await setup(t);await p.click('#demoProfile');await p.click('#tabReports');await p.selectOption('#reportType','menu');
+ await p.evaluate(()=>{window.print=()=>{document.documentElement.dataset.testPrint='called'}});
+ await p.click('#printReport');assert.equal(await p.locator('html').getAttribute('data-test-print'),'called');
+ await p.emulateMedia({media:'print'});
+ assert.equal(await p.locator('#reportPage').isVisible(),true);assert.equal(await p.locator('header').isVisible(),false);
+ assert.equal(await p.locator('#downloadReport').isVisible(),false);assert.equal(await p.locator('#menuView').isVisible(),false);
+ const pdf=await p.pdf({format:'A4'});
+ assert.equal(pdf.subarray(0,4).toString(),'%PDF');assert.ok(pdf.length>1000);
+ await p.emulateMedia({media:'screen'});
+});
+test('mobile-width reports stay within viewport and export all rows even when print preview is capped',async t=>{
+ const p=await setup(t);await p.setViewportSize({width:390,height:844});
+ const db={version:3,inventory:Array.from({length:201},(_,n)=>({id:String(n),name:'Ingredient '+n,price:48,qty:10,unit:'lb',yield:80})),menu:[]};
+ const accept=d=>d.accept();p.on('dialog',accept);
+ await p.locator('#file').setInputFiles({name:'synthetic.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(db))});
+ await p.waitForFunction(()=>document.querySelector('#invCount').textContent.includes('201'));p.off('dialog',accept);
+ await p.click('#tabReports');
+ assert.equal(await p.locator('#reportRows .report-record').count(),200);
+ assert.equal(await p.isDisabled('#printReport'),true);assert.equal(await p.isDisabled('#downloadReport'),false);
+ assert.match(await p.textContent('#reportStatus'),/first 200 of 201/);
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+ const promise=p.waitForEvent('download');await p.click('#downloadReport');const downloaded=await promise;
+ const data=fs.readFileSync(await downloaded.path(),'utf8');assert.equal(data.trimEnd().split('\r\n').length,202);
+ await p.fill('#reportSearch','Ingredient 200');assert.equal(await p.locator('#reportRows .report-record').count(),1);assert.equal(await p.isDisabled('#printReport'),false);
+});
