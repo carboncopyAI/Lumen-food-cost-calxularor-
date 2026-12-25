@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 const InvoiceCore = require('../invoice-core.js');
+const PriceHistory = require('../history-core.js');
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
@@ -35,7 +36,7 @@ function setup() {
     addEventListener() {}
   };
   const context = vm.createContext({
-    document, window: {localStorage}, Option: Element, InvoiceCore,
+    document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory,
     alert: message => messages.push(message), confirm: () => true
   });
   // Exercise the actual functions inside the prototype, without copying their logic.
@@ -221,4 +222,66 @@ test('conflicting SKU assignment or unresolved match cannot change inventory',()
  assert.match(messages.at(-1),/SKU already exists/);assert.equal(engine.getInventory().length,1);
  engine.setPending([{...draft,unresolved:true}]);ids.get('applyUpdates').onclick();
  assert.match(messages.at(-1),/Choose an inventory match/);assert.equal(engine.getInventory().length,1);
+});
+
+test('legacy ingredient changes capture an observed baseline and record normalized unit cost',()=>{
+ const at='2026-12-25T18:00:00.000Z';
+ const updated=PriceHistory.record(ingredient,{...ingredient,price:60},'invoice',at,'Demo Foods');
+ assert.equal(updated.priceHistory.length,2);
+ assert.deepEqual(updated.priceHistory.map(h=>[h.source,h.recordedAt,h.price]),[['baseline',at,48],['invoice',at,60]]);
+ assert.equal(updated.priceHistory[1].supplier,'Demo Foods');
+ const movement=PriceHistory.latestChange(updated);
+ assert.equal(movement.from.cost,0.375);assert.equal(movement.to.cost,0.46875);
+ assert.equal(movement.pct,25);
+ assert.equal(PriceHistory.isAlert(movement,25),true);
+ assert.equal(PriceHistory.isAlert(movement,26),false);
+});
+test('normalized costs compare package sizes and units; unchanged terms do not create history',()=>{
+ const first=PriceHistory.record(null,{...ingredient},'manual');
+ const same=PriceHistory.record(first,{...first,name:'Renamed'},'manual');
+ assert.equal(same.priceHistory.length,1);
+ const resized=PriceHistory.record(first,{...first,qty:160,unit:'oz'},'manual');
+ assert.equal(PriceHistory.latestChange(resized).delta,0);
+ assert.equal(PriceHistory.isAlert(PriceHistory.latestChange(resized),10),false);
+ const changedYield=PriceHistory.record(resized,{...resized,yield:64},'manual');
+ assert.equal(PriceHistory.latestChange(changedYield).pct,25);
+});
+test('price watch handles zero cost, incompatible units, and rolling history limits',()=>{
+ const zero=PriceHistory.record(null,{...ingredient,price:0},'manual');
+ const raised=PriceHistory.record(zero,{...zero,price:1},'manual');
+ const m=PriceHistory.latestChange(raised);
+ assert.equal(m.pct,null);assert.equal(PriceHistory.isAlert(m,100),true);
+ const incompatible=PriceHistory.record(raised,{...raised,unit:'each'},'manual');
+ assert.equal(PriceHistory.latestChange(incompatible).comparable,false);
+ assert.equal(PriceHistory.isAlert(PriceHistory.latestChange(incompatible),1),false);
+ let i=raised;
+ for(let n=0;n<110;n++)i=PriceHistory.record(i,{...i,price:n+2},'manual');
+ assert.equal(i.priceHistory.length,100);
+ assert.equal(PriceHistory.latestChange(i).delta>0,true);
+});
+test('per-recipe impact handles repeated ingredients, portions and missing selling price',()=>{
+ const updated=PriceHistory.record(ingredient,{...ingredient,price:60},'csv');
+ const movement=PriceHistory.latestChange(updated);
+ const batch={...recipe,servings:2,lines:[{ingredient:'turkey',quantity:4,unit:'oz'},{ingredient:'turkey',quantity:0.25,unit:'lb'},{ingredient:'other',quantity:99,unit:'each'}]};
+ const impact=PriceHistory.recipeImpact(batch,'turkey',movement);
+ assert.equal(impact.perServing,0.375);assert.equal(impact.marginPointLoss,6.25);
+ assert.equal(PriceHistory.recipeImpact({...batch,sell:0},'turkey',movement).marginPointLoss,null);
+ assert.equal(PriceHistory.recipeImpact(batch,'other',movement),null);
+});
+test('history import sanitization drops invalid observations and threshold falls back safely',()=>{
+ const good={...ingredient,source:'manual',recordedAt:'2026-12-25T18:00:00Z'};
+ const clean=PriceHistory.sanitize([good,{...good,price:-1},{...good,recordedAt:'not-a-date'},{...good,unit:'__proto__'},{...good,source:'unknown'}]);
+ assert.equal(clean.length,1);assert.equal(clean[0].recordedAt,'2026-12-25T18:00:00.000Z');
+ assert.equal(PriceHistory.threshold(0),10);assert.equal(PriceHistory.threshold(''),10);
+ assert.equal(PriceHistory.threshold(15.5),15.5);
+});
+test('CSV import logs only accepted updates and source; no-change reviews do not duplicate observations',()=>{
+ const {engine,ids}=setup();engine.setInventory([ingredient]);
+ let rows=engine.parsedCSV('name,price,quantity,unit,yield\nTurkey,60,10,lb,80');
+ engine.setPending(rows);assert.equal(engine.getInventory()[0].priceHistory,undefined);
+ rows[0].approved=false;ids.get('applyUpdates').onclick();assert.equal(engine.getInventory()[0].priceHistory,undefined);
+ rows[0].approved=true;ids.get('applyUpdates').onclick();
+ assert.equal(engine.getInventory()[0].priceHistory.length,2);assert.equal(engine.getInventory()[0].priceHistory[1].source,'csv');
+ engine.setPending(engine.parsedCSV('name,price,quantity,unit,yield\nTurkey,60,10,lb,80'));ids.get('applyUpdates').onclick();
+ assert.equal(engine.getInventory()[0].priceHistory.length,2);
 });

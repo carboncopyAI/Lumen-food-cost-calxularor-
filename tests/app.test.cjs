@@ -252,3 +252,54 @@ test('ambiguous or incompatible matches require explicit resolution; drafts rema
  assert.equal(await p.locator('#invoiceSupplier').inputValue(),'');
  assert.equal(await p.locator('#pendingRows .list').count(),0);
 });
+
+test('price watch tracks approved cost changes, recipe impact, thresholds and persistence',async t=>{
+ const p=await setup(t);await ingredient(p);
+ await p.click('#tabMenu');await p.click('#newMenu');await p.fill('#mName','Demo sandwich');await p.locator('#recipeLines input').fill('4');
+ await p.locator('#recipeLines select').nth(1).selectOption('oz');await p.fill('#mSell','6');await p.fill('#mTarget','30');await p.click('#saveMenu');
+ await p.click('#tabImport');await loadCsv(p,'name,price,quantity,unit,yield\nTurkey,72,10,lb,80\n');
+ await p.click('#tabWatch');assert.match(await p.textContent('#watchSummary'),/No latest recorded cost increases/);
+ await p.click('#tabImport');const accept=d=>d.accept();p.on('dialog',accept);await p.click('#applyUpdates');p.off('dialog',accept);
+ await p.click('#tabWatch');assert.match(await p.textContent('#watchAlerts'),/Turkey.*\+50\.0%/s);
+ assert.match(await p.textContent('#watchAlerts'),/Demo sandwich: \+\$0\.75 \/ serving/);
+ assert.match(await p.textContent('#watchAlerts'),/−12\.50 percentage points/);
+ assert.match(await p.textContent('#marginAlerts'),/Demo sandwich.*37\.5% food cost.*Target 30\.0%/s);
+ assert.match(await p.textContent('#historyRows'),/Approved CSV.*Manual entry/s);
+ await p.fill('#watchThreshold','60');await p.click('#saveThreshold');assert.match(await p.textContent('#watchSummary'),/No latest recorded cost increases/);
+ await p.reload();await p.click('#tabWatch');assert.equal(await p.locator('#watchThreshold').inputValue(),'60');
+ assert.match(await p.textContent('#historyRows'),/Approved CSV/);
+ // Threshold is workspace-specific and does not hide current above-target recipes.
+ assert.match(await p.textContent('#marginAlerts'),/Demo sandwich/);
+ p.once('dialog',d=>d.accept('Other kitchen'));await p.click('#newProfile');await p.click('#tabWatch');
+ assert.equal(await p.locator('#watchThreshold').inputValue(),'10');
+ assert.doesNotMatch(await p.textContent('#historyRows'),/Turkey/);
+ assert.doesNotMatch(await p.textContent('#marginAlerts'),/Demo sandwich/);
+});
+test('demo price watch shows synthetic history and invoice updates only after approval',async t=>{
+ const p=await setup(t);
+ await p.click('#demoProfile');await p.click('#tabWatch');
+ assert.match(await p.textContent('#watchAlerts'),/Turkey breast.*\+20\.0%/s);
+ assert.match(await p.textContent('#historyRows'),/Synthetic demo data/);
+ await p.click('#tabImport');await p.fill('#invoiceSupplier','Demo Produce');await p.fill('#extractedText','Turkey breast 10 lb 60.00');await p.click('#suggestInvoice');
+ await p.locator('#invoiceDrafts input[type=checkbox]').check();await p.click('#stageInvoice');
+ await p.click('#tabWatch');assert.match(await p.textContent('#watchAlerts'),/\+20\.0%/);assert.doesNotMatch(await p.textContent('#historyRows'),/Demo Produce/);
+ await p.click('#tabImport');const accept=d=>d.accept();p.on('dialog',accept);await p.click('#applyUpdates');p.off('dialog',accept);
+ await p.click('#tabWatch');assert.match(await p.textContent('#watchAlerts'),/\+25\.0%/);assert.match(await p.textContent('#historyRows'),/Approved invoice · Demo Produce/);
+});
+test('backup restores price history and threshold; manual price edits persist and no-change edits do not duplicate',async t=>{
+ const p=await setup(t);await ingredient(p);
+ await p.locator('#invList button').first().click();await p.fill('#iPrice','60');await p.click('#saveInv');
+ await p.click('#tabWatch');assert.equal(await p.locator('#historyRows .list').count(),2);
+ await p.fill('#watchThreshold','12');await p.click('#saveThreshold');
+ const downloadPromise=p.waitForEvent('download');await p.click('#export');const downloaded=await downloadPromise;
+ const backup=JSON.parse(fs.readFileSync(await downloaded.path(),'utf8'));
+ assert.equal(backup.watchThreshold,12);assert.equal(backup.inventory[0].priceHistory.length,2);
+ p.once('dialog',d=>d.accept('Restored kitchen'));await p.click('#newProfile');
+ const accept=d=>d.accept();p.on('dialog',accept);
+ await p.locator('#file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
+ await p.waitForFunction(()=>document.querySelector('#invList').textContent.includes('Turkey'));
+ p.off('dialog',accept);
+ await p.click('#tabWatch');assert.equal(await p.locator('#historyRows .list').count(),2);assert.equal(await p.locator('#watchThreshold').inputValue(),'12');
+ await p.click('#tabInv');await p.locator('#invList button').first().click();await p.click('#saveInv');await p.click('#tabWatch');
+ assert.equal(await p.locator('#historyRows .list').count(),2);
+});

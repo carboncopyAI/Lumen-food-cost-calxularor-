@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 — Price Watch
+
+- Record bounded local price, quantity and yield history from manual edits and approved imports.
+- Compare usable base-unit costs, with a configurable 10% default increase threshold and explicit handling of zero or incompatible costs.
+- Estimate each flagged ingredient’s marginal cost per serving and food contribution margin impact; show menu items above their saved food-cost targets.
+- Preserve history and threshold in backwards-compatible JSON backups; seed synthetic demo history only in new demo workspaces.
+- Add regression and browser tests for approvals, thresholds, backup, and workspace isolation.
+
 ## 0.6.0 — supplier case and SKU review
 
 - Convert explicitly labeled case/pack quantities and verify optional per-case prices against line totals.

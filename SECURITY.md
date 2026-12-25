@@ -26,5 +26,7 @@ boundary. Device/browser access and storage clearing can expose or remove
 local data. Export backups to a trusted location. CSV imports require explicit
 user review before changes are applied. The demo uses synthetic data only.
 
+Price Watch stores up to 100 observations per ingredient in browser storage, including purchase terms, observation timestamps, source and an optional approved invoice supplier label. Backups include this history and the workspace threshold; treat backups as private business data. No background tracking or remote notifications occur.
+
 There is no production security guarantee. Report issues against the latest
 main branch; fixes are best-effort during prototype development.

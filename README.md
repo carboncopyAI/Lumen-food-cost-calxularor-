@@ -4,7 +4,7 @@ A local-first, browser-based food costing tool for independent kitchens, delis,
 and small food businesses. Record bulk ingredient purchases once, build recipes
 from that inventory, and recalculate menu costs as supplier prices change.
 
-**Status:** early prototype (v0.6.0), based on the October 2026 v4.1 build.
+**Status:** early prototype (v0.7.0), based on the October 2026 v4.1 build.
 This is not a production accounting or point-of-sale system.
 
 ## Try the live demo
@@ -53,6 +53,7 @@ own site only when used.
 - Supplier CSV import with explicit review and approval before inventory changes.
 - Photo/PDF preview: selectable PDF text extraction and English OCR for photos and scanned PDF pages. Editable suggestions require review before inventory changes.
 - Explicit case/pack conversion and opt-in supplier SKU matching, with existing ingredient identity and usable yield preserved by default.
+- Local price history (manual, approved CSV and approved invoice changes), configurable normalized cost-increase alerts, and menu food-cost target monitoring.
 - Local barcode matching; camera scanning requires a browser with BarcodeDetector
   support and camera permission. No external product-price lookup.
 - Independent local workspaces and JSON backup import/export.
@@ -97,6 +98,31 @@ The first OCR use downloads same-origin engine/model assets; recognition
 happens on-device. No invoice, extracted text, or photo is sent to a server.
 Raw invoice data and drafts are not saved; changing workspaces clears them.
 
+## Price Watch
+
+Open **Price watch** (or create a fresh **Try demo kitchen** workspace for
+synthetic history). Each approved ingredient purchase-term change records
+price, quantity, measurement unit, usable yield, source and the app's
+observation time. Invoice changes also record the supplier name if supplied.
+Legacy inventory has no invented purchase dates: the first change records
+the previous saved terms as an observed baseline. Renaming an ingredient or
+saving unchanged purchase terms does not duplicate history.
+
+- Costs compare in the same **usable** base unit, accounting for pack size and
+  yield. A different measurement family is not comparable.
+- The adjustable alert threshold defaults to a 10% increase from the latest
+  prior observation; positive cost following zero cost is flagged separately.
+- Affected recipes show the incremental food cost per serving and loss of
+  food contribution margin in percentage points, holding other costs and
+  current recipe quantities and selling prices constant. These are estimates,
+  not historical sales or realized profit.
+- Menu items whose calculated food-cost percentage exceeds their own target are
+  listed independently of the ingredient alert threshold.
+- The latest 100 observations per existing ingredient and threshold are
+  stored in the current workspace and included in JSON backups. Deleting an
+  ingredient deletes its history. Older backups remain supported. There are
+  no background alerts, push notifications, cloud sync or actual sales data.
+
 ## Example
 
 A $48 purchase of 10 lb of an ingredient with 80% usable yield gives 128 usable
@@ -127,6 +153,7 @@ Playwright's bundled Chromium.
 - [ ] Strengthen CSV validation, backup schema/versioning, and duplicate handling.
 - [x] Initial local PDF/image invoice extraction with human review.
 - [x] Explicit case and multi-pack quantities; user-approved supplier SKU matching.
+- [x] Local ingredient price history, normalized cost-increase watches and food-cost target alerts.
 - [ ] Validate real supplier layouts, including case-price columns and mixed text/image PDFs.
 - [ ] Add more accessibility, mobile-device, and browser compatibility tests.
 - [ ] Evaluate optional authenticated cloud sync with clear privacy controls.
