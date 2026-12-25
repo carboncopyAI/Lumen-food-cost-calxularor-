@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lumen Labs | Cost Engine v0.8.0</title><style>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lumen Labs | Cost Engine v0.8.1</title><style>
 :root{font-family:system-ui;background:#0b151d;color:#edf6f4}*{box-sizing:border-box}body{margin:0}header,main{max-width:1040px;margin:auto;padding:20px}header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;border-bottom:1px solid #36505a}.brand{color:#a4ebd5;font-weight:850;letter-spacing:.06em}nav{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px}button{border:0;border-radius:10px;background:#a5e9d2;color:#10271e;font-weight:750;padding:11px 15px;cursor:pointer}.secondary{background:#2a404a;color:#e6f4f2}.danger{background:#583037;color:#fff}.active{outline:2px solid #d4fff1}h1{margin:0 0 8px}h2{font-size:1.2rem;margin:0 0 16px}p{color:#b4cbd2;margin:5px 0 14px}.card{background:#182934;border:1px solid #3a525e;border-radius:16px;padding:18px;margin-bottom:15px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}label{display:block;font-size:.85rem;color:#bed2d9;margin:0 0 5px}input,select,textarea{width:100%;padding:11px;background:#0c1a23;color:#fff;border:1px solid #4a636d;border-radius:8px;font:inherit;min-width:0}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.between{justify-content:space-between}.hidden{display:none}.list{border-top:1px solid #3c505b;padding:13px 0}.strong{font-weight:800}.muted{color:#b4cbd2;font-size:.88rem}.highlight{color:#9de8ce;font-weight:800;font-size:1.4rem}.recipeRow{display:grid;grid-template-columns:minmax(135px,2fr) minmax(85px,1fr) minmax(100px,1fr) auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid #3c505b}.recipeRow button{padding:10px}.metric{background:#0e1d26;padding:14px;border-radius:12px}.error{color:#ffd4b7}.small{font-size:.8rem}.tools{display:flex;gap:8px;flex-wrap:wrap}.tools button{padding:7px 10px;font-size:.85rem}.total{font-variant-numeric:tabular-nums}@media(max-width:650px){.recipeRow{grid-template-columns:1fr 1fr}.recipeRow>div:first-child{grid-column:span 2}}@media print{nav,button,#invView,.edit{display:none!important}body{background:white;color:black}.card{background:white;color:black}}
 .report-record{border-top:1px solid #3c505b;padding:14px 0;break-inside:avoid}.report-record h3{font-size:1.05rem;margin:0 0 8px;overflow-wrap:anywhere}.report-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px 14px;margin:0}.report-fields dt{font-size:.78rem;color:#b4cbd2}.report-fields dd{font-size:.95rem;margin:3px 0 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.report-fields .important dd{font-weight:750}.report-controls button:disabled{opacity:.45;cursor:not-allowed}@media(max-width:420px){.report-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media print{body.reports-active header,body.reports-active nav,body.reports-active main>section:not(#reportsView),body.reports-active .report-controls,body.reports-active main>.small{display:none!important}body.reports-active main{max-width:none;padding:0}body.reports-active #reportPage{margin:0;padding:0;border:0;background:white;color:#111}body.reports-active #reportPage p,body.reports-active .report-fields dt{color:#333}body.reports-active .report-record{border-color:#bbb;padding:9px 0}body.reports-active .report-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 12px}body.reports-active .report-fields dd{font-size:10pt}body.reports-active .report-record h3{font-size:12pt}}
@@ -10,9 +10,9 @@
 <label for="extractedText">Extracted text (you can edit or paste invoice lines here)</label><textarea id="extractedText" rows="7" maxlength="200000" placeholder="Turkey breast 10 lb 48.00"></textarea>
 <div class="row" style="margin-top:12px"><button id="suggestInvoice" class="secondary">Find suggestions in text</button><button id="addInvoiceDraft" class="secondary">+ Add manual line</button></div>
 <p class="muted small">Format: name, purchased quantity, recognized unit, total price (example: Turkey breast 10 lb 48.00). Explicit cases work too: Turkey breast 2 cases 6 x 5 lb 120.00 (60 lb total). Add an optional code using SKU TRK-10 | before the name. A second price is accepted only if per-case price × case count equals the total. Ambiguous lines stay unmatched. Existing ingredients keep their saved yield unless you explicitly edit it. New ingredients default to 100%.</p>
-<h2 style="margin-top:16px">Review extracted suggestions</h2><p id="draftStatus" class="muted" role="status">No suggestions yet.</p><div id="invoiceDrafts"></div>
+<h2 style="margin-top:16px">Review extracted suggestions</h2><p id="draftStatus" class="muted" role="status">No suggestions yet.</p><div id="invoiceBreakdown" class="metric hidden" aria-live="polite"></div><div id="invoiceDrafts"></div>
 <details id="skippedInvoice" class="hidden"><summary>Unmatched lines — review manually</summary><pre id="skippedText" style="white-space:pre-wrap;overflow-wrap:anywhere" class="muted small"></pre></details>
-<button id="stageInvoice" disabled>Send checked lines to inventory review</button></div><div class="card"><div class="row between"><h2>Pending price updates</h2><button id="applyUpdates" disabled>Approve selected updates</button></div><p id="importStatus" class="muted">Choose a supplier CSV to review changes.</p><div id="pendingRows"></div></div></section><section id="watchView" class="hidden">
+<button id="stageInvoice" disabled>Send checked lines to inventory review</button></div><div class="card"><div class="row between"><h2>Pending price updates</h2><button id="applyUpdates" disabled>Approve selected updates</button></div><p id="importStatus" class="muted">Choose a supplier CSV to review changes.</p><div id="pendingRows"></div><div id="approvalPreview" class="metric hidden" aria-live="polite"><h2>Before you approve: projected menu impact</h2><p id="approvalSummary" class="muted"></p><div id="approvalImpacts"></div></div><p class="muted small">Approval replaces saved ingredient purchase terms, not on-hand stock counts. Menu selling prices are never changed automatically.</p></div></section><section id="watchView" class="hidden">
 <div class="card"><h1>Price watch</h1><p>Track approved ingredient cost changes and their effect on today's menu. Alerts appear here when you open the app; no background monitoring or notifications.</p>
 <div class="row"><div><label for="watchThreshold">Alert when usable unit cost rises by (%)</label><input id="watchThreshold" type="number" min="1" max="100" step="any" style="max-width:190px"></div><button id="saveThreshold">Save threshold</button></div><p id="thresholdStatus" class="muted small" role="status"></p></div>
 <div class="card"><h2>Ingredient cost increases</h2><p id="watchSummary" role="status" class="muted"></p><div id="watchAlerts"></div></div>
@@ -24,7 +24,7 @@
 <div class="row" style="margin-top:12px"><button id="downloadReport">Download CSV</button><button class="secondary" id="printReport">Print / Save PDF</button></div>
 <p id="reportStatus" class="muted small" role="status"></p><p class="muted small">Exports stay on your device. CSV includes every matching row; print is available for up to 200 rows. These are cost estimates, not sales, accounting or net-profit records.</p></div>
 <div class="card" id="reportPage"><h2 id="reportTitle">Ingredient cost report</h2><p id="reportMeta" class="muted"></p><p id="reportNote" class="muted small"></p><div id="reportRows"></div></div>
-</section><p class="small">Each workspace saves its inventory and recipes in this browser only. This is NOT a cloud account: other devices will not sync. Export backups regularly. No information is sent to a server.</p></main><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script>
+</section><p class="small">Each workspace saves its inventory and recipes in this browser only. This is NOT a cloud account: other devices will not sync. Export backups regularly. No information is sent to a server.</p></main><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script>
 (()=>{'use strict';
 // Storage may be blocked when opened in an embedded iOS document preview.
 const nativeStorage=(()=>{try{const s=window.localStorage,k='__lumen_storage_test';s.setItem(k,'1');s.removeItem(k);return s}catch{return null}})();
@@ -67,7 +67,7 @@ function renderProfiles(){const sel=$('profile');sel.replaceChildren();profiles.
 renderProfiles();
 $('demoProfile').onclick=openDemo;
 $('profile').onchange=()=>{resetImport();active=$('profile').value;localStorage.setItem(activeKey,active);load();$('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');show('inv');renderI();renderM()};
-$('newProfile').onclick=()=>{const name=prompt('Business / workspace name (saved on this device):');if(!name||!name.trim())return;resetImport();const id='p-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);profiles.push({id,name:name.trim().slice(0,60)});localStorage.setItem(profileKey,JSON.stringify(profiles));active=id;localStorage.setItem(activeKey,active);db={inventory:[],menu:[]};save();$('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');renderProfiles();show('inv');renderI();renderM()};const uid=()=>String(Date.now())+Math.random().toString(36).slice(2,7),find=x=>db.inventory.find(i=>i.id===x),options=(select,values,current)=>{select.replaceChildren();values.forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=labels[v]||v;select.append(o)});if(current)select.value=current},base=i=>Number(i.price)/(Number(i.qty)*units[i.unit][1]*Number(i.yield)/100),cost=(i,u)=>base(i)*units[u][1],good=x=>String(x).trim()!==''&&Number.isFinite(Number(x));function show(t){if(t!=='import')stopCamera();$('invView').classList.toggle('hidden',t!=='inv');$('menuView').classList.toggle('hidden',t!=='menu');$('importView').classList.toggle('hidden',t!=='import');$('watchView').classList.toggle('hidden',t!=='watch');$('reportsView').classList.toggle('hidden',t!=='reports');document.body?.classList.toggle('reports-active',t==='reports');$('tabInv').className=t==='inv'?'active':'secondary';$('tabMenu').className=t==='menu'?'active':'secondary';$('tabImport').className=t==='import'?'active':'secondary';$('tabWatch').className=t==='watch'?'active':'secondary';$('tabReports').className=t==='reports'?'active':'secondary';if(t==='import')refreshBarcodeIngredients();if(t==='watch')renderWatch();if(t==='reports')renderReports()}$('tabInv').onclick=()=>show('inv');$('tabMenu').onclick=()=>show('menu');$('tabImport').onclick=()=>show('import');$('tabWatch').onclick=()=>show('watch');$('tabReports').onclick=()=>show('reports');options($('iUnit'),Object.keys(units),'lb');function preview(){const p=+$('iPrice').value,q=+$('iQty').value,y=+$('iYield').value,u=$('iUnit').value;$('unitPreview').textContent=q>0&&y>0&&y<=100&&p>=0?`Usable unit cost: ${cash(p/(q*units[u][1]*y/100))} per ${bases[units[u][0]]}`:''}['iPrice','iQty','iYield','iUnit'].forEach(x=>$(x).oninput=preview);function editI(i){editingInv=i?.id||null;$('iName').value=i?.name||'';$('iPrice').value=i?.price??'';$('iQty').value=i?.qty??'';$('iUnit').value=i?.unit||'lb';$('iYield').value=i?.yield??100;$('invFormTitle').textContent=i?'Edit ingredient':'Add ingredient';$('invForm').classList.remove('hidden');preview();$('iName').focus()}$('newInv').onclick=()=>editI();$('closeInv').onclick=()=>$('invForm').classList.add('hidden');$('saveInv').onclick=()=>{const name=$('iName').value.trim(),price=+$('iPrice').value,qty=+$('iQty').value,yieldPct=+$('iYield').value;if(!name||!good($('iPrice').value)||price<0||!good($('iQty').value)||qty<=0||!good($('iYield').value)||yieldPct<=0||yieldPct>100)return alert('Enter ingredient name, valid bulk price, positive quantity and usable yield between 1–100%.');const old=db.inventory.find(x=>x.id===editingInv);const i=PriceHistory.record(old,{...old,id:editingInv||uid(),name,price,qty,unit:$('iUnit').value,yield:yieldPct,barcode:old?.barcode||''},'manual');db.inventory=editingInv?db.inventory.map(x=>x.id===editingInv?i:x):[...db.inventory,i];save();$('invForm').classList.add('hidden');renderI();renderM();$('invCount').textContent += ' · Saved '+name;};function element(tag,content){const e=document.createElement(tag);e.textContent=content;return e}function action(label,fn,cls='secondary'){const b=element('button',label);b.className=cls;b.onclick=fn;return b}function renderI(){let items=db.inventory.filter(i=>i.name.toLowerCase().includes($('search').value.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));$('invCount').textContent=`(${db.inventory.length})`;$('invList').replaceChildren();if(!items.length)$('invList').append(element('p','No ingredients yet. Add your first bulk purchase.'));items.forEach(i=>{const d=document.createElement('div');d.className='list';const h=document.createElement('div');h.className='row between';h.append(element('strong',i.name),element('span',`${cash(cost(i,bases[units[i.unit][0]]))} / ${bases[units[i.unit][0]]}`));const p=element('p',`${cash(i.price)} for ${i.qty} ${i.unit} · ${i.yield}% usable`);const a=document.createElement('div');a.className='tools';a.append(action('Edit',()=>editI(i)),action('Delete',()=>{const n=db.menu.filter(m=>m.lines.some(l=>l.ingredient===i.id)).length;if(confirm(`Delete ${i.name}? ${n} recipes reference it.`)){db.inventory=db.inventory.filter(x=>x.id!==i.id);save();renderI();renderM()}},'danger'));const refs=InvoiceCore.refs(i);if(refs.length){const detail=element('p','Saved supplier codes: '+refs.map(r=>r.supplier+' / '+r.sku).join(', '));detail.className='muted small';d.append(h,p,detail);a.append(action('Forget supplier codes',()=>{if(confirm('Remove saved supplier codes for '+i.name+'?')){delete i.supplierRefs;save();renderI()}}));d.append(a)}else d.append(h,p,a);$('invList').append(d)})}$('search').oninput=renderI;
+$('newProfile').onclick=()=>{const name=prompt('Business / workspace name (saved on this device):');if(!name||!name.trim())return;resetImport();const id='p-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);profiles.push({id,name:name.trim().slice(0,60)});localStorage.setItem(profileKey,JSON.stringify(profiles));active=id;localStorage.setItem(activeKey,active);db={inventory:[],menu:[]};save();$('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');renderProfiles();show('inv');renderI();renderM()};const uid=()=>String(Date.now())+Math.random().toString(36).slice(2,7),find=x=>db.inventory.find(i=>i.id===x),options=(select,values,current)=>{select.replaceChildren();values.forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=labels[v]||v;select.append(o)});if(current)select.value=current},base=i=>Number(i.price)/(Number(i.qty)*units[i.unit][1]*Number(i.yield)/100),cost=(i,u)=>base(i)*units[u][1],good=x=>String(x).trim()!==''&&Number.isFinite(Number(x));function show(t){if(t!=='import')stopCamera();$('invView').classList.toggle('hidden',t!=='inv');$('menuView').classList.toggle('hidden',t!=='menu');$('importView').classList.toggle('hidden',t!=='import');$('watchView').classList.toggle('hidden',t!=='watch');$('reportsView').classList.toggle('hidden',t!=='reports');document.body?.classList.toggle('reports-active',t==='reports');$('tabInv').className=t==='inv'?'active':'secondary';$('tabMenu').className=t==='menu'?'active':'secondary';$('tabImport').className=t==='import'?'active':'secondary';$('tabWatch').className=t==='watch'?'active':'secondary';$('tabReports').className=t==='reports'?'active':'secondary';if(t==='import'){refreshBarcodeIngredients();renderPending()}if(t==='watch')renderWatch();if(t==='reports')renderReports()}$('tabInv').onclick=()=>show('inv');$('tabMenu').onclick=()=>show('menu');$('tabImport').onclick=()=>show('import');$('tabWatch').onclick=()=>show('watch');$('tabReports').onclick=()=>show('reports');options($('iUnit'),Object.keys(units),'lb');function preview(){const p=+$('iPrice').value,q=+$('iQty').value,y=+$('iYield').value,u=$('iUnit').value;$('unitPreview').textContent=q>0&&y>0&&y<=100&&p>=0?`Usable unit cost: ${cash(p/(q*units[u][1]*y/100))} per ${bases[units[u][0]]}`:''}['iPrice','iQty','iYield','iUnit'].forEach(x=>$(x).oninput=preview);function editI(i){editingInv=i?.id||null;$('iName').value=i?.name||'';$('iPrice').value=i?.price??'';$('iQty').value=i?.qty??'';$('iUnit').value=i?.unit||'lb';$('iYield').value=i?.yield??100;$('invFormTitle').textContent=i?'Edit ingredient':'Add ingredient';$('invForm').classList.remove('hidden');preview();$('iName').focus()}$('newInv').onclick=()=>editI();$('closeInv').onclick=()=>$('invForm').classList.add('hidden');$('saveInv').onclick=()=>{const name=$('iName').value.trim(),price=+$('iPrice').value,qty=+$('iQty').value,yieldPct=+$('iYield').value;if(!name||!good($('iPrice').value)||price<0||!good($('iQty').value)||qty<=0||!good($('iYield').value)||yieldPct<=0||yieldPct>100)return alert('Enter ingredient name, valid bulk price, positive quantity and usable yield between 1–100%.');const old=db.inventory.find(x=>x.id===editingInv);const i=PriceHistory.record(old,{...old,id:editingInv||uid(),name,price,qty,unit:$('iUnit').value,yield:yieldPct,barcode:old?.barcode||''},'manual');db.inventory=editingInv?db.inventory.map(x=>x.id===editingInv?i:x):[...db.inventory,i];save();$('invForm').classList.add('hidden');renderI();renderM();$('invCount').textContent += ' · Saved '+name;};function element(tag,content){const e=document.createElement(tag);e.textContent=content;return e}function action(label,fn,cls='secondary'){const b=element('button',label);b.className=cls;b.onclick=fn;return b}function renderI(){let items=db.inventory.filter(i=>i.name.toLowerCase().includes($('search').value.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));$('invCount').textContent=`(${db.inventory.length})`;$('invList').replaceChildren();if(!items.length)$('invList').append(element('p','No ingredients yet. Add your first bulk purchase.'));items.forEach(i=>{const d=document.createElement('div');d.className='list';const h=document.createElement('div');h.className='row between';h.append(element('strong',i.name),element('span',`${cash(cost(i,bases[units[i.unit][0]]))} / ${bases[units[i.unit][0]]}`));const p=element('p',`${cash(i.price)} for ${i.qty} ${i.unit} · ${i.yield}% usable`);const a=document.createElement('div');a.className='tools';a.append(action('Edit',()=>editI(i)),action('Delete',()=>{const n=db.menu.filter(m=>m.lines.some(l=>l.ingredient===i.id)).length;if(confirm(`Delete ${i.name}? ${n} recipes reference it.`)){db.inventory=db.inventory.filter(x=>x.id!==i.id);save();renderI();renderM()}},'danger'));const refs=InvoiceCore.refs(i);if(refs.length){const detail=element('p','Saved supplier codes: '+refs.map(r=>r.supplier+' / '+r.sku).join(', '));detail.className='muted small';d.append(h,p,detail);a.append(action('Forget supplier codes',()=>{if(confirm('Remove saved supplier codes for '+i.name+'?')){delete i.supplierRefs;save();renderI()}}));d.append(a)}else d.append(h,p,a);$('invList').append(d)})}$('search').oninput=renderI;
 function addRecipeLine(line){lines.push(line||{ingredient:db.inventory[0]?.id||'',quantity:1,unit:''});renderLines();calc()}function editM(m){editingMenu=m?.id||null;$('mName').value=m?.name||'';$('mServings').value=m?.servings??1;$('mExtra').value=m?.extra??0;$('mTarget').value=m?.target??30;$('mSell').value=m?.sell??0;lines=(m?.lines||[]).map(l=>({...l}));if(!lines.length&&db.inventory.length)lines.push({ingredient:db.inventory[0].id,quantity:1,unit:''});$('menuFormTitle').textContent=m?'Edit menu item':'New menu item';$('menuForm').classList.remove('hidden');renderLines();calc()}function renderLines(){const host=$('recipeLines');host.replaceChildren();lines.forEach((l,index)=>{const i=find(l.ingredient),d=document.createElement('div');d.className='recipeRow';const group=(name,child)=>{const wrapper=document.createElement('div');wrapper.append(element('label',name),child);return wrapper};const sel=document.createElement('select');options(sel,['',...db.inventory.map(i=>i.id)],l.ingredient);sel.options[0].text='Choose ingredient';db.inventory.forEach((i,j)=>sel.options[j+1].text=i.name);if(l.ingredient&&!i){const o=new Option('Missing ingredient',l.ingredient);sel.append(o);sel.value=l.ingredient}sel.onchange=()=>{l.ingredient=sel.value;l.unit='';renderLines();calc()};const quantity=document.createElement('input');quantity.type='number';quantity.step='any';quantity.min='0';quantity.value=l.quantity;quantity.oninput=()=>{l.quantity=quantity.value;calc()};const unit=document.createElement('select');if(i){const dim=units[i.unit][0],allowed=Object.keys(units).filter(u=>units[u][0]===dim);options(unit,allowed,allowed.includes(l.unit)?l.unit:bases[dim]);l.unit=unit.value}unit.onchange=()=>{l.unit=unit.value;calc()};const side=document.createElement('div');const total=element('div','');total.id='line'+index;total.className='small';side.append(total,action('×',()=>{lines.splice(index,1);renderLines();calc()},'danger'));d.append(group('Ingredient',sel),group('Amount used',quantity),group('Unit',unit),side);host.append(d)})}function draft(){return {name:$('mName').value.trim(),servings:$('mServings').value,extra:$('mExtra').value,target:$('mTarget').value,sell:$('mSell').value,lines:lines.map(l=>({...l}))}}function compute(m){return ReportCore.evaluateRecipe(m,db.inventory)}function calc(){const m=draft(),r=compute(m);lines.forEach((l,j)=>{const i=find(l.ingredient),el=$('line'+j);if(el)el.textContent=i&&units[l.unit]?.[0]===units[i.unit][0]&&good(l.quantity)&&Number(l.quantity)>=0?cash(Number(l.quantity)*cost(i,l.unit)):'Check ingredient'});$('warning').textContent=r.valid?'':'Check missing ingredients, quantities, servings and percentages.';for(const [id,value] of [['batchResult',r.batch],['servingResult',r.each],['priceResult',r.price],['profitResult',r.contribution]])$(id).textContent=r.valid?cash(value):'—';for(const [id,value] of [['foodPct',r.foodPct],['marginPct',r.marginPct]])$(id).textContent=r.valid&&value!==null?value.toFixed(1)+'%':'—';return r}['mServings','mExtra','mTarget','mSell'].forEach(x=>$(x).oninput=calc);$('newMenu').onclick=()=>editM();$('addLine').onclick=()=>addRecipeLine();$('closeMenu').onclick=()=>$('menuForm').classList.add('hidden');$('saveMenu').onclick=()=>{const m=draft();if(!m.name||!calc().valid)return alert('Enter a name and valid recipe ingredients, serving count and pricing.');m.id=editingMenu||uid();db.menu=editingMenu?db.menu.map(x=>x.id===editingMenu?m:x):[...db.menu,m];save();$('menuForm').classList.add('hidden');renderM()};function renderM(){$('menuCount').textContent=`(${db.menu.length})`;$('menuList').replaceChildren();if(!db.menu.length)$('menuList').append(element('p','No menu items yet. Create your first sandwich or dish.'));db.menu.forEach(m=>{const r=compute(m),d=document.createElement('div');d.className='list';const h=document.createElement('div');h.className='row between';h.append(element('strong',m.name),element('span',r.valid?`${cash(r.each)} / serving`:'Needs attention'));const p=element('p',r.valid?`${m.servings} ${Number(m.servings)===1?"serving":"servings"} · Suggested ${cash(r.price)} · Contribution ${cash(r.contribution)}`:'An ingredient is missing or invalid');const a=document.createElement('div');a.className='tools';a.append(action('Edit recipe',()=>editM(m)),action('Duplicate',()=>{db.menu.push({...m,id:uid(),name:m.name+' (copy)',lines:m.lines.map(l=>({...l}))});save();renderM()}),action('Delete',()=>{if(confirm(`Delete ${m.name}?`)){db.menu=db.menu.filter(x=>x.id!==m.id);save();renderM()}},'danger'));d.append(h,p,a);$('menuList').append(d)});renderWatch()}
 // Price watch — only accepted inventory terms create history. Compare in the
 // ingredient's usable base unit so changes in package size or yield are meaningful.
@@ -198,11 +198,34 @@ $('printReport').onclick=()=>{
  else $('reportStatus').textContent='System printing is unavailable in this browser. Download CSV instead.'
 };
 // Import review; no automated price modifications without approval.
-let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,invoiceController=null,invoiceDrafts=[];
+let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,invoiceController=null,invoiceDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
 function resetImport(){$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 function csvRows(text){const rows=[];let row=[],field='',quoted=false;for(let n=0;n<text.length;n++){const ch=text[n];if(ch==='"'){if(quoted&&text[n+1]==='"'){field+='"';n++}else quoted=!quoted}else if(ch===','&&!quoted){row.push(field);field=''}else if((ch==='\n'||ch==='\r')&&!quoted){if(ch==='\r'&&text[n+1]==='\n')n++;row.push(field);field='';if(row.some(x=>x.trim()))rows.push(row);row=[]}else field+=ch}if(quoted)throw Error('Unclosed CSV quote');row.push(field);if(row.some(x=>x.trim()))rows.push(row);return rows}
 function parsedCSV(text){const rows=csvRows(text.replace(/^\uFEFF/,''));if(!rows.length)throw Error('CSV is empty');const headers=rows.shift().map(x=>x.trim().toLowerCase());for(const need of ['name','price','quantity','unit'])if(!headers.includes(need))throw Error('Missing column: '+need);if(rows.length>500)throw Error('Limit 500 rows per import');return rows.map((r,n)=>{const g=k=>(r[headers.indexOf(k)]||'').trim(),name=g('name'),price=Number(g('price')),qty=Number(g('quantity')),unit=g('unit'),y=g('yield')?Number(g('yield')):100,barcode=g('barcode');if(!name||g('price')===''||!Number.isFinite(price)||price<0||!Number.isFinite(qty)||qty<=0||!units[unit]||!Number.isFinite(y)||y<=0||y>100)throw Error('Invalid row '+(n+2)+': check name, price, quantity, unit, yield');const existing=db.inventory.find(i=>i.name.toLowerCase()===name.toLowerCase()||(barcode&&i.barcode===barcode));return {id:uid(),name,price,qty,unit,yield:y,barcode,existingId:existing?.id||'',approved:true}})}
-function selectedYield(x,old){return x.invoice&&old&&!x.yieldEdited?old.yield:x.yield}
+function selectedYield(x,old){return InvoiceReview.selectedYield(x,old)}
+function renderApprovalPreview(){
+ const host=$('approvalImpacts');host.replaceChildren();
+ const selected=pending.filter(x=>x.approved);
+ $('approvalPreview').classList.toggle('hidden',!selected.length);
+ if(!selected.length){$('approvalSummary').textContent='';return}
+ const review=InvoiceReview.prepare(pending,db.inventory,db.menu);
+ if(!review.ok){$('approvalSummary').textContent='Resolve before approval: '+review.error;return}
+ $('approvalSummary').textContent=review.updated+' ingredient update(s) · '+review.added+' new ingredient(s) · '+cash(review.selectedTotal)+' selected line total. '+review.impacts.length+' linked menu item(s). No changes applied.';
+ const signed=(value,format)=> (value>0?'+':value<0?'−':'')+format(Math.abs(value));
+ for(const impact of review.impacts){
+  const d=document.createElement('div');d.className='list';d.append(element('strong',impact.name));
+  if(!impact.valid){d.append(element('p','Recipe needs attention; no reliable cost projection is available.'));host.append(d);continue}
+  const a=impact.before,b=impact.after;
+  d.append(element('p','Food cost per serving: '+cash(a.each)+' → '+cash(b.each)+' ('+signed(b.each-a.each,cash)+')'));
+  if(impact.sell>0){
+   d.append(element('p','Food contribution per serving: '+cash(a.contribution)+' → '+cash(b.contribution)+' ('+signed(b.contribution-a.contribution,cash)+')'));
+   d.append(element('p','Food cost: '+a.foodPct.toFixed(2)+'% → '+b.foodPct.toFixed(2)+'% · Food contribution margin: '+a.marginPct.toFixed(2)+'% → '+b.marginPct.toFixed(2)+'%'));
+  }else d.append(element('p','No selling price set; contribution and margin cannot be calculated.'));
+  const target=element('p','Calculated target selling price: '+cash(a.price)+' → '+cash(b.price)+(impact.sell>0?' · current selling price stays '+cash(impact.sell):'')+'.');
+  target.className='muted';d.append(target);host.append(d)
+ }
+ if(!review.impacts.length)host.append(element('p','No existing menu recipes use the selected inventory matches.'));
+}
 function renderPending(){
  const host=$('pendingRows');host.replaceChildren();
  $('applyUpdates').disabled=!pending.some(x=>x.approved);
@@ -211,16 +234,14 @@ function renderPending(){
   const d=document.createElement('div');d.className='list';
   const row=document.createElement('div');row.className='row between';
   const ck=document.createElement('input');ck.type='checkbox';ck.checked=x.approved;ck.style.width='auto';ck.setAttribute('aria-label','Approve pending update '+(j+1));
-  ck.onchange=()=>{x.approved=ck.checked;$('applyUpdates').disabled=!pending.some(a=>a.approved)};
+  ck.onchange=()=>{x.approved=ck.checked;$('applyUpdates').disabled=!pending.some(a=>a.approved);renderApprovalPreview()};
   const old=x.existingId?db.inventory.find(i=>i.id===x.existingId):null;
   row.append(ck,element('strong',x.name),element('span',x.unresolved?'CHOOSE MATCH':old?'UPDATE':'NEW'));
   const yieldPct=selectedYield(x,old);
   const description=element('p',cash(x.price)+' / '+x.qty+' '+x.unit+' · '+yieldPct+'% usable'+
     (old?' · updates '+old.name+' · recipes impacted: '+db.menu.filter(m=>m.lines.some(l=>l.ingredient===old.id)).length:''));
-  if(old&&units[old.unit]?.[0]===units[x.unit]?.[0]&&Number(yieldPct)>0){
-    const nextCost=cost({...x,yield:yieldPct},bases[units[x.unit][0]]);
-    description.textContent+=' · '+cash(cost(old,bases[units[old.unit][0]]))+' → '+cash(nextCost)+' / '+bases[units[x.unit][0]];
-  }
+  const priorCost=PriceHistory.normalized(old),nextCost=PriceHistory.normalized({...x,yield:yieldPct});
+  if(nextCost)description.textContent+=' · '+(priorCost&&priorCost.family===nextCost.family?watchCash(priorCost.cost)+' → ':'')+watchCash(nextCost.cost)+' / '+nextCost.unit+' usable';
   const sel=document.createElement('select');sel.style.maxWidth='320px';sel.id='pendingMatch-'+j;
   if(x.unresolved)sel.append(new Option('Choose an inventory match…','__choose__'));
   sel.append(new Option('Create new ingredient',''));
@@ -236,44 +257,25 @@ function renderPending(){
       const code=element('p','Supplier: '+x.supplier+' · SKU: '+x.sku);code.className='muted small';d.append(code);
       if(!x.unresolved){
         const remember=document.createElement('input');remember.type='checkbox';remember.checked=!!x.remember;remember.style.width='auto';
-        remember.id='rememberSku-'+j;remember.onchange=()=>{x.remember=remember.checked};
+        remember.id='rememberSku-'+j;remember.onchange=()=>{x.remember=remember.checked;renderApprovalPreview()};
         const rl=element('label','Remember verified supplier SKU for this ingredient');rl.htmlFor=remember.id;
         const rr=document.createElement('div');rr.className='row';rr.append(remember,rl);d.append(rr);
       }
     }
   }
   host.append(d)
- })
+ });renderApprovalPreview()
 }
 $('invoiceCSV').onchange=async()=>{const generation=++importGeneration;try{const f=$('invoiceCSV').files[0];if(!f)return;if(f.size>500000)throw Error('CSV must be under 500 KB');const text=await f.text();if(generation!==importGeneration)return;pending=parsedCSV(text);renderPending()}catch(e){if(generation!==importGeneration)return;pending=[];renderPending();alert('CSV import error: '+e.message)}finally{if(generation===importGeneration)$('invoiceCSV').value=''}};
 $('applyUpdates').onclick=()=>{
  const accepted=pending.filter(x=>x.approved);if(!accepted.length)return;
- const usedIds=new Set(),usedCodes=new Set();
- for(const x of accepted){
-  if(x.unresolved)return alert('Choose an inventory match or explicitly create a new ingredient for every selected line.');
-  const old=x.existingId?db.inventory.find(i=>i.id===x.existingId):null;
-  if(x.existingId){
-   if(usedIds.has(x.existingId))return alert('Each saved ingredient can only be matched once per import.');
-   if(!old)return alert('An inventory match is missing. Review the import again.');
-   if(!InvoiceCore.compatible(old.unit,x.unit))return alert('Incompatible purchase units for '+old.name+'. Choose a compatible ingredient.');
-   usedIds.add(x.existingId);
-  }
-  if(x.invoice&&!InvoiceCore.valid({...x,yield:selectedYield(x,old)}))return alert('Invalid invoice quantity, price, unit or yield.');
-  if(x.remember){
-   const key=JSON.stringify([InvoiceCore.supplierKey(x.supplier),InvoiceCore.skuKey(x.sku)]);
-   if(!x.supplier||!InvoiceCore.validSku(x.sku)||usedCodes.has(key)||db.inventory.some(i=>i.id!==x.existingId&&InvoiceCore.hasRef(i,x.supplier,x.sku)))
-    return alert('Supplier SKU already exists on a different ingredient or appears twice. Review or forget the old code first.');
-   usedCodes.add(key);
-  }
- }
- if(!confirm('Apply '+accepted.length+' changes to inventory and recalculate linked menu costs?'))return;
- for(const x of accepted){
-  const old=x.existingId?db.inventory.find(i=>i.id===x.existingId):null;
-  const next=PriceHistory.record(old,{...old,id:old?.id||uid(),name:x.invoice&&old?old.name:x.name,price:x.price,qty:x.qty,unit:x.unit,yield:selectedYield(x,old),barcode:x.barcode||old?.barcode||''},x.invoice?'invoice':'csv',new Date().toISOString(),x.invoice?x.supplier:'');
-  if(x.remember&&!InvoiceCore.hasRef(next,x.supplier,x.sku)){
-   next.supplierRefs=[...InvoiceCore.refs(next),{supplier:x.supplier,sku:x.sku}];
-  }
-  if(old)db.inventory=db.inventory.map(i=>i.id===old.id?next:i);else db.inventory.push(next);
+ const review=InvoiceReview.prepare(pending,db.inventory,db.menu);
+ if(!review.ok)return alert(review.error);
+ if(!confirm('Apply '+review.changes.length+' changes to inventory and recalculate linked menu costs? Selling prices will not change.'))return;
+ const now=new Date().toISOString();
+ for(const {old,next,row:x} of review.changes){
+  const saved=PriceHistory.record(old,{...next,id:old?.id||uid()},x.invoice?'invoice':'csv',now,x.invoice?x.supplier:'');
+  if(old)db.inventory=db.inventory.map(i=>i.id===old.id?saved:i);else db.inventory.push(saved);
  }
  save();pending=[];renderPending();renderI();renderM();refreshBarcodeIngredients();alert('Inventory updated. Linked menu costs have been recalculated.')
 };
@@ -286,8 +288,25 @@ $('cameraStop').onclick=stopCamera;
 $('cameraStart').onclick=async()=>{stopCamera();const generation=cameraGeneration;if(!('BarcodeDetector' in window)||!navigator.mediaDevices?.getUserMedia){$('scanMessage').textContent='Camera barcode scanning is not supported here. Use a compatible scanner or type the barcode.';return}try{const detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf']});const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});if(generation!==cameraGeneration){acquired.getTracks().forEach(t=>t.stop());return}stream=acquired;const vid=$('scannerVideo');vid.srcObject=stream;vid.classList.remove('hidden');$('cameraStop').classList.remove('hidden');await vid.play();if(generation!==cameraGeneration)return;scanning=true;async function loop(){if(!scanning||generation!==cameraGeneration)return;try{for(const b of await detector.detect(vid)){if(generation!==cameraGeneration)return;if(b.rawValue){$('barcodeInput').value=b.rawValue;stopCamera();$('lookupBarcode').click();return}}}catch{}if(scanning&&generation===cameraGeneration)requestAnimationFrame(loop)}requestAnimationFrame(loop)}catch(e){if(generation===cameraGeneration){stopCamera();$('scanMessage').textContent='Camera unavailable: '+e.message}}};
 function refreshDraftStatus(){
  const selected=invoiceDrafts.filter(x=>x.approved),invalid=selected.some(x=>!InvoiceCore.valid(x)||(x.sku&&!InvoiceCore.validSku(x.sku)));
- $('stageInvoice').disabled=!selected.length||invalid;
- $('draftStatus').textContent=invoiceDrafts.length?invoiceDrafts.length+' suggestions · '+selected.length+' checked'+(invalid?' · Check selected values.':' · No inventory changed.'):'No suggestions yet.';
+ const stale=$('extractedText').value!==draftText,busy=!!invoiceController;
+ $('stageInvoice').disabled=!selected.length||invalid||stale||busy;
+ $('draftStatus').textContent=stale?'Extracted text changed. Find suggestions in text again before staging.':
+  invoiceDrafts.length?invoiceDrafts.length+' suggestions · '+selected.length+' checked'+(invalid?' · Check selected values.':' · No inventory changed.'):'No suggestions yet.';
+ const box=$('invoiceBreakdown');box.replaceChildren();
+ box.classList.toggle('hidden',!invoiceDrafts.length&&!draftText);
+ if(!invoiceDrafts.length&&!draftText)return;
+ const t=InvoiceReview.totals(invoiceDrafts,draftText);
+ box.append(element('strong','Invoice line breakdown'));
+ box.append(element('p','Draft line sum: '+(t.total===null||t.invalid?'incomplete':cash(t.total))+' · Selected for review: '+(t.selected===null||t.selectedInvalid?'incomplete':cash(t.selected))+' ('+t.selectedCount+' of '+t.count+' lines)'));
+ let match;
+ if(t.declared.ambiguous)match='Multiple subtotal labels found; verify the original document manually.';
+ else if(t.declared.value===null)match='No single explicit merchandise subtotal found. Compare line totals with the original invoice.';
+ else if(t.diff===null)match='Detected subtotal '+cash(t.declared.value)+'; complete or correct the draft amounts before comparing.';
+ else if(t.diff===0)match='Detected subtotal '+cash(t.declared.value)+' matches the draft line sum. This does not prove every OCR value is correct.';
+ else match='Detected subtotal '+cash(t.declared.value)+' differs from the draft line sum by '+cash(Math.abs(t.diff))+' ('+(t.diff<0?'below':'above')+'). Verify missing or incorrect lines.';
+ const note=element('p',match);if(t.diff!==null&&t.diff!==0)note.className='error';box.append(note);
+ if(unmatchedCount||draftTruncated)box.append(element('p',(unmatchedCount?unmatchedCount+' unmatched or overlong line(s). ':'')+(draftTruncated?'Extraction limits reached; additional lines may be omitted. ':'')+'Review the source and add or correct missing lines manually.'));
+ const foot=element('p','Taxes, freight, discounts and other invoice-level charges are not automatically allocated. A partial selection is allowed only after manual review.');foot.className='muted small';box.append(foot)
 }
 function renderInvoiceDrafts(){
  const host=$('invoiceDrafts');host.replaceChildren();
@@ -309,25 +328,25 @@ function renderInvoiceDrafts(){
  });
  refreshDraftStatus();
 }
-function cancelInvoiceWork(){invoiceGeneration++;if(invoiceController){invoiceController.abort();invoiceController=null;}$('cancelExtraction').disabled=true;$('extractInvoice').disabled=!$('invoicePhoto').files?.length;}
+function cancelInvoiceWork(){invoiceGeneration++;if(invoiceController){invoiceController.abort();invoiceController=null;}$('cancelExtraction').disabled=true;$('extractInvoice').disabled=!$('invoicePhoto').files?.length;refreshDraftStatus();}
 function resetPhotoDraft(keepFile=false){
  cancelInvoiceWork();if(!keepFile)$('invoicePhoto').value='';$('extractInvoice').disabled=!$('invoicePhoto').files?.length;
- $('extractedText').value='';$('photoStatus').textContent='';invoiceDrafts=[];$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();
+ $('extractedText').value='';$('photoStatus').textContent='';invoiceDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();
 }
 function suggestFromText(){
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace these checked draft suggestions with new suggestions?'))return;
- const result=InvoiceCore.suggestions($('extractedText').value);invoiceDrafts=result.rows;
+ draftText=$('extractedText').value;const result=InvoiceCore.suggestions(draftText);invoiceDrafts=result.rows;unmatchedCount=result.skippedCount;draftTruncated=result.truncated;
  $('skippedText').textContent=result.skipped.join('\n');$('skippedInvoice').classList.toggle('hidden',!result.skipped.length);renderInvoiceDrafts();
  if(!result.rows.length)$('photoStatus').textContent='No clear purchase lines found. Edit the text or add manual lines; no inventory was changed.';
 }
 $('invoicePhoto').onchange=()=>{resetPhotoDraft(true);const f=$('invoicePhoto').files[0];$('photoStatus').textContent=f?'Selected: '+f.name+'. Ready for local extraction.':''};
 $('clearInvoice').onclick=()=>resetPhotoDraft();
 $('cancelExtraction').onclick=()=>{cancelInvoiceWork();$('photoStatus').textContent='Extraction cancelled. No inventory was changed.'};
-$('suggestInvoice').onclick=suggestFromText;
+$('suggestInvoice').onclick=()=>{if(invoiceController)cancelInvoiceWork();suggestFromText()};$('extractedText').oninput=()=>{if(invoiceController)cancelInvoiceWork();refreshDraftStatus()};
 $('tryPackSample').onclick=()=>{
  if(invoiceDrafts.length&&!confirm('Replace invoice draft with synthetic supplier sample?'))return;
  resetPhotoDraft();$('invoiceSupplier').value='Demo Foods';
- $('extractedText').value='SKU TRK-10 | Turkey breast 2 cases 2 x 5 lb 50.00 100.00\nSKU ROLL-24 | Sub rolls 2 cases 24 each 36.00\nSKU CHEDDAR | Cheddar cheese 1 case 10 lb 42.00';
+ $('extractedText').value='SKU TRK-10 | Turkey breast 2 cases 2 x 5 lb 50.00 100.00\nSKU ROLL-24 | Sub rolls 2 cases 24 each 36.00\nSKU CHEDDAR | Cheddar cheese 1 case 10 lb 42.00\nSUBTOTAL 178.00';
  suggestFromText();
 };
 $('addInvoiceDraft').onclick=()=>{if(invoiceDrafts.length>=100)return alert('Limit 100 draft lines per invoice.');invoiceDrafts.push({name:'',qty:'',unit:'lb',price:'',yield:100,source:'',approved:false});renderInvoiceDrafts()};
@@ -335,17 +354,17 @@ $('extractInvoice').onclick=async()=>{
  const file=$('invoicePhoto').files[0];if(!file)return;
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new extraction?'))return;
  cancelInvoiceWork();const generation=++invoiceGeneration;const controller=new AbortController();invoiceController=controller;
- $('extractInvoice').disabled=true;$('cancelExtraction').disabled=false;$('photoStatus').textContent='Preparing invoice locally…';
+ $('extractInvoice').disabled=true;$('cancelExtraction').disabled=false;$('photoStatus').textContent='Preparing invoice locally…';refreshDraftStatus();
  try{
   const result=await InvoiceExtract.extract(file,{signal:controller.signal,onProgress:message=>{if(generation===invoiceGeneration)$('photoStatus').textContent=message}});
   if(generation!==invoiceGeneration)return;
-  $('extractedText').value=result.text.slice(0,200000);invoiceDrafts=[];suggestFromText();
+  $('extractedText').value=result.text.slice(0,200000);invoiceDrafts=[];suggestFromText();if(result.text.length>200000)draftTruncated=true;
   $('photoStatus').textContent=result.method+' · '+result.pages+' page(s) · '+invoiceDrafts.length+' suggestions. Review every quantity and total before approving.';
  }catch(e){if(generation===invoiceGeneration)$('photoStatus').textContent=e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' You can paste invoice text or enter lines manually.'}
- finally{if(generation===invoiceGeneration){invoiceController=null;$('extractInvoice').disabled=false;$('cancelExtraction').disabled=true}}
+ finally{if(generation===invoiceGeneration){invoiceController=null;$('extractInvoice').disabled=false;$('cancelExtraction').disabled=true;refreshDraftStatus()}}
 };
 $('stageInvoice').onclick=()=>{
- const selected=invoiceDrafts.filter(x=>x.approved);if(!selected.length||selected.some(x=>!InvoiceCore.valid(x)||(x.sku&&!InvoiceCore.validSku(x.sku))))return;
+ const selected=invoiceDrafts.filter(x=>x.approved);if(invoiceController||$('extractedText').value!==draftText||!selected.length||selected.some(x=>!InvoiceCore.valid(x)||(x.sku&&!InvoiceCore.validSku(x.sku))))return;
  if(pending.length&&!confirm('Replace pending inventory review with these checked invoice lines?'))return;
  importGeneration++;
  const supplier=$('invoiceSupplier').value.trim().slice(0,80);

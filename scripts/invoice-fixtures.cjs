@@ -19,7 +19,7 @@ function textPdf(){
   '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
   '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  pdfStream('BT /F1 18 Tf 40 730 Td (SYNTHETIC INVOICE) Tj ET\nBT /F1 16 Tf 40 680 Td (Turkey breast 10 lb 48.00) Tj ET\nBT /F1 16 Tf 40 644 Td (Cheddar cheese 10 lb 42.00) Tj ET')
+  pdfStream('BT /F1 18 Tf 40 730 Td (SYNTHETIC INVOICE) Tj ET\nBT /F1 16 Tf 40 680 Td (Turkey breast 10 lb 48.00) Tj ET\nBT /F1 16 Tf 40 644 Td (Cheddar cheese 10 lb 42.00) Tj ET\nBT /F1 16 Tf 40 595 Td (SUBTOTAL 90.00) Tj ET')
  ]);
 }
 module.exports={makePdf,pdfStream,textPdf};

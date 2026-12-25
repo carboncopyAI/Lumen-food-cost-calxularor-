@@ -59,12 +59,14 @@
     return {id:found.id,reason:codes.length?'Saved supplier SKU match':'Exact ingredient name match'};
   }
   function suggestions(text) {
-    const rows=[], skipped=[];
-    for (const raw of String(text||'').slice(0,200000).split(/\r?\n/).slice(0,1500)) {
+    const rows=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
+    let truncated=input.length>200000||lines.length>1500;
+    for (const raw of lines.slice(0,1500)) {
       const line=raw.replace(/\u00a0/g,' ').trim().replace(/[\t ]+/g,' ');
       if(!line)continue;
-      if(rows.length>=100)break;
-      if(line.length>260||/^(?:invoice|bill to|ship to|subtotal|sub total|total|tax|sales tax|shipping|freight|discount|balance|amount due|payment|credit|date|page|qty|quantity|description|item\s+(?:quantity|qty|description)|unit price|thank you)(?:\s|:|$)/i.test(line))continue;
+      if(rows.length>=100){truncated=true;break;}
+      if(line.length>260){skipped.push(line.slice(0,260)+'…');continue;}
+      if(/^(?:invoice|bill to|ship to|subtotal|sub total|merchandise subtotal|merchandise sub total|total|tax|sales tax|shipping|freight|discount|balance|amount due|payment|credit|date|page|qty|quantity|description|item\s+(?:quantity|qty|description)|unit price|thank you)(?:\s|:|$)/i.test(line))continue;
       // Only an explicit tagged SKU is extracted; arbitrary leading numbers can be product descriptions.
       const tagged=/^SKU\s+([A-Za-z0-9][A-Za-z0-9._/-]{0,63})\s*\|\s*(.+)$/i.exec(line);
       const body=tagged?tagged[2]:line,sku=tagged?tagged[1]:'';
@@ -97,7 +99,7 @@
       }
       if(valid(row))rows.push(row);else skipped.push(line);
     }
-    return {rows,skipped:skipped.slice(0,100)};
+    return {rows,skipped:skipped.slice(0,100),skippedCount:skipped.length,truncated};
   }
   // Reassemble positioned PDF glyph runs by baseline. This preserves visual columns
   // better than blindly concatenating all PDF text runs in stream order.

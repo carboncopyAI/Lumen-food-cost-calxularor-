@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const InvoiceCore = require('../invoice-core.js');
 const PriceHistory = require('../history-core.js');
 const ReportCore = require('../report-core.js');
+const InvoiceReview = require('../review-core.js');
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
@@ -37,7 +38,7 @@ function setup() {
     addEventListener() {}
   };
   const context = vm.createContext({
-    document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory, ReportCore,
+    document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory, ReportCore, InvoiceReview,
     alert: message => messages.push(message), confirm: () => true
   });
   // Exercise the actual functions inside the prototype, without copying their logic.
@@ -347,4 +348,44 @@ test('reports filter by name and retain all matching rows for CSV, with an expli
  assert.equal(engine.csvRows(ReportCore.csv(report).slice(1)).length,202);
  assert.equal(ReportCore.build('ingredients',db,'Kitchen','cheddar',reportAt).rows.length,0);
  assert.throws(()=>ReportCore.build('constructor',db,'Kitchen','',reportAt));
+});
+
+test('invoice totals reconcile only a single explicit subtotal; selection totals remain separate',()=>{
+ const rows=[{price:60,approved:true},{price:52,approved:false}];
+ const t=InvoiceReview.totals(rows,'SUBTOTAL $112.00\nTAX 8.00\nTOTAL DUE 120.00');
+ assert.equal(t.total,112);assert.equal(t.selected,60);assert.equal(t.diff,0);
+ assert.equal(InvoiceReview.totals(rows,'Merchandise subtotal: 120.00').diff,-8);
+ assert.equal(InvoiceReview.totals(rows,'TOTAL 120.00').declared.value,null);
+ assert.equal(InvoiceReview.totals(rows,'Subtotal 112.00\nSubtotal 112.00').declared.ambiguous,true);
+ assert.equal(InvoiceReview.totals([{price:'',approved:true}],'subtotal 5.00').diff,null);
+});
+test('combined invoice projection is non-mutating and reflects unchecked rows, yield and actual selling price',()=>{
+ const cheese={id:'cheese',name:'Cheddar',price:42,qty:10,unit:'lb',yield:100};
+ const inventory=[ingredient,cheese],menu=[{...recipe,lines:[...recipe.lines,{ingredient:'cheese',quantity:2,unit:'oz'}]}];
+ const pending=[{invoice:true,approved:true,existingId:'turkey',name:'Renamed on invoice',price:60,qty:10,unit:'lb',yield:100},
+  {invoice:true,approved:true,existingId:'cheese',name:'Cheddar',price:52,qty:10,unit:'lb',yield:100}];
+ const original=JSON.stringify({inventory,menu,pending});
+ const expected=InvoiceReview.prepare(pending,inventory,menu);
+ assert.equal(expected.ok,true);assert.equal(expected.selectedTotal,112);
+ assert.equal(expected.updated,2);assert.equal(expected.changes[0].next.name,'Turkey');assert.equal(expected.changes[0].next.yield,80);
+ assert.equal(expected.impacts.length,1);assert.equal(expected.impacts[0].sell,6);
+ assert.equal(expected.impacts[0].before.each,2.025);assert.equal(expected.impacts[0].after.each,2.525);
+ assert.equal(JSON.stringify({inventory,menu,pending}),original);
+ pending[1].approved=false;const partial=InvoiceReview.prepare(pending,inventory,menu);
+ assert.equal(partial.selectedTotal,60);assert.equal(partial.impacts[0].after.each,2.4);
+});
+test('projection and commit share validation for duplicate names, incompatible units and missing price terms',()=>{
+ const row={invoice:true,approved:true,name:'Turkey',price:60,qty:10,unit:'lb',yield:100,existingId:''};
+ assert.match(InvoiceReview.prepare([row],[ingredient],[recipe]).error,/Duplicate new ingredient/);
+ const a={...row,name:'New'},b={...row,name:' new '};
+ assert.match(InvoiceReview.prepare([a,b],[ingredient],[recipe]).error,/Duplicate new ingredient/);
+ assert.match(InvoiceReview.prepare([{...row,existingId:'turkey',unit:'each'}],[ingredient],[recipe]).error,/Incompatible/);
+ assert.match(InvoiceReview.prepare([{...row,existingId:'turkey',price:''}],[ingredient],[recipe]).error,/Invalid/);
+ assert.equal(InvoiceReview.prepare([{...row,existingId:'turkey'}],[ingredient],[{...recipe,sell:0}]).impacts[0].after.foodPct,null);
+});
+test('extraction exposes unmatched line count and parser truncation limits',()=>{
+ const x=InvoiceCore.suggestions('Unknown 4.00\nTurkey 10 lb 60.00\nMerchandise subtotal 64.00');
+ assert.equal(x.rows.length,1);assert.equal(x.skippedCount,1);
+ const capped=InvoiceCore.suggestions(Array.from({length:101},(_,i)=>'Turkey '+i+' 10 lb 60.00').join('\n'));
+ assert.equal(capped.rows.length,100);assert.equal(capped.truncated,true);
 });

@@ -132,13 +132,13 @@ test('the synthetic demo is isolated from an existing workspace', async t => {
 });
 
 const {makePdf,pdfStream}=require('../scripts/invoice-fixtures.cjs');
-async function sampleImage(p, format='png'){
- return Buffer.from(await p.evaluate(format=>{
+async function sampleImage(p, format='png', increased=false){
+ return Buffer.from(await p.evaluate(({format,increased})=>{
   const canvas=document.createElement('canvas');canvas.width=1300;canvas.height=440;
   const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='black';ctx.font='bold 44px Arial, sans-serif';
-  ctx.fillText('SYNTHETIC INVOICE',45,82);ctx.fillText('Turkey breast 10 pounds 48.00',45,170);ctx.fillText('Cheddar cheese 10 pounds 42.00',45,250);
+  ctx.fillText('SYNTHETIC INVOICE',45,82);ctx.fillText('Turkey breast 10 pounds '+(increased?'60.00':'48.00'),45,170);ctx.fillText('Cheddar cheese 10 pounds '+(increased?'52.00':'42.00'),45,250);ctx.fillText('SUBTOTAL '+(increased?'112.00':'90.00'),45,330);
   return canvas.toDataURL('image/'+format,0.96).split(',')[1];
- },format),'base64');
+ },{format,increased}),'base64');
 }
 function scannedPdf(jpeg){
  return makePdf([
@@ -160,6 +160,7 @@ test('text PDF is read locally and unchecked until reviewed and approved', {time
  const p=await setup(t);
  await extractInvoice(p,'invoice.pdf','application/pdf',fs.readFileSync(path.join(__dirname,'..','dist','examples','sample-invoice.pdf')));
  assert.match(await p.textContent('#photoStatus'),/Selectable PDF text/);
+ assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$90\.00 matches/);
  assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast 10 lb 48.00/);
  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
@@ -354,4 +355,49 @@ test('mobile-width reports stay within viewport and export all rows even when pr
  const promise=p.waitForEvent('download');await p.click('#downloadReport');const downloaded=await promise;
  const data=fs.readFileSync(await downloaded.path(),'utf8');assert.equal(data.trimEnd().split('\r\n').length,202);
  await p.fill('#reportSearch','Ingredient 200');assert.equal(await p.locator('#reportRows .report-record').count(),1);assert.equal(await p.isDisabled('#printReport'),false);
+});
+
+for(const format of ['photo','scanned PDF']){
+ test('locked approval chain: '+format+' OCR → subtotal → inventory → recipe margin → report', {timeout:150000}, async t=>{
+  const p=await setup(t);await p.click('#demoProfile');
+  const picture=await sampleImage(p,format==='photo'?'png':'jpeg',true);
+  await extractInvoice(p,format==='photo'?'invoice.png':'invoice.pdf',format==='photo'?'image/png':'application/pdf',format==='photo'?picture:scannedPdf(picture));
+  assert.match(await p.textContent('#photoStatus'),format==='photo'?/English image OCR/:/scanned-PDF OCR/);
+  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
+  assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$112\.00 matches/);
+  for(const ck of await p.locator('#invoiceDrafts input[type=checkbox]').all())await ck.check();
+  assert.match(await p.textContent('#invoiceBreakdown'),/Selected for review: \$112\.00/);
+  await p.click('#stageInvoice');
+  assert.match(await p.textContent('#approvalSummary'),/2 ingredient update\(s\).*\$112\.00 selected line total/);
+  assert.match(await p.textContent('#approvalImpacts'),/Food cost per serving: \$3\.03 → \$3\.53/);
+  assert.match(await p.textContent('#approvalImpacts'),/Food contribution per serving: \$6\.48 → \$5\.98/);
+  assert.match(await p.textContent('#approvalImpacts'),/current selling price stays \$9\.50/);
+  await p.locator('#pendingRows input[type=checkbox]').nth(1).uncheck();
+  assert.match(await p.textContent('#approvalSummary'),/\$60\.00 selected line total/);
+  assert.match(await p.textContent('#approvalImpacts'),/Food cost per serving: \$3\.03 → \$3\.40/);
+  await p.locator('#pendingRows input[type=checkbox]').nth(1).check();
+  p.once('dialog',d=>d.dismiss());await p.click('#applyUpdates');await p.click('#tabMenu');
+  assert.match(await p.textContent('#menuList'),/\$3\.03 \/ serving/);
+  await p.click('#tabImport');const accept=d=>d.accept();p.on('dialog',accept);await p.click('#applyUpdates');p.off('dialog',accept);
+  await p.click('#tabInv');assert.match(await p.textContent('#invList'),/Turkey breast.*\$60\.00 for 10 lb · 80% usable/s);
+  assert.match(await p.textContent('#invList'),/Cheddar cheese.*\$52\.00 for 10 lb/s);
+  await p.click('#tabReports');await p.selectOption('#reportType','menu');
+  assert.match(await p.textContent('#reportRows'),/Food cost \/ serving\$3\.53/);
+  assert.match(await p.textContent('#reportRows'),/Selling price \/ serving\$9\.50/);
+  const download=p.waitForEvent('download');await p.click('#downloadReport');const file=await download;
+  assert.match(fs.readFileSync(await file.path(),'utf8'),/"Turkey cheddar sandwich",1,3\.525,3\.525,9\.5/);
+  await p.selectOption('#reportType','history');assert.match(await p.textContent('#reportRows'),/Approved invoice/);
+ });
+}
+test('edited OCR text requires refreshed suggestions and subtotal discrepancies are visibly flagged',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ await p.fill('#extractedText','Turkey breast 10 lb 60.00\nSUBTOTAL 70.00');await p.click('#suggestInvoice');
+ assert.match(await p.textContent('#invoiceBreakdown'),/differs.*\$10\.00 \(below\)/);
+ await p.locator('#invoiceDrafts input[type=checkbox]').check();
+ await p.fill('#extractedText','Turkey breast 10 lb 70.00\nSUBTOTAL 70.00');
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+ assert.match(await p.textContent('#draftStatus'),/Extracted text changed/);
+ p.once('dialog',d=>d.accept());await p.click('#suggestInvoice');
+ assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$70\.00 matches/);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
 });

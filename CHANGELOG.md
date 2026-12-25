@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1 — invoice-to-menu integrity
+
+- Show draft and selected line totals and compare against a single explicit merchandise subtotal; flag missing or ambiguous subtotal and unmatched/limited extraction.
+- Preview combined approved ingredient updates and their impact on current menu cost, food contribution margin and target selling price before confirmation.
+- Share the validation/projection between review and commit; reject duplicate new ingredient names and stale extracted drafts.
+- Add end-to-end photo and scanned-PDF regression cases through inventory, menu costing, price history, and report downloads.
+- Preserve inventory purchase terms, existing sale prices and local-first data handling.
+
 ## 0.8.0 — Reports
 
 - Add current ingredient cost, menu food contribution, and ingredient price history reports with local CSV downloads and print/PDF-ready previews.

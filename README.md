@@ -4,7 +4,7 @@ A local-first, browser-based food costing tool for independent kitchens, delis,
 and small food businesses. Record bulk ingredient purchases once, build recipes
 from that inventory, and recalculate menu costs as supplier prices change.
 
-**Status:** early prototype (v0.8.0), based on the October 2026 v4.1 build.
+**Status:** early prototype (v0.8.1), based on the October 2026 v4.1 build.
 This is not a production accounting or point-of-sale system.
 
 ## Try the live demo
@@ -98,6 +98,36 @@ separate screenshot/photo. Large images are downscaled to bound browser memory.
 The first OCR use downloads same-origin engine/model assets; recognition
 happens on-device. No invoice, extracted text, or photo is sent to a server.
 Raw invoice data and drafts are not saved; changing workspaces clears them.
+
+## Invoice-to-menu cost integrity
+
+The invoice review now shows the draft line sum, selected line total and, when
+a single explicit merchandise subtotal is detected, the difference from that
+subtotal. Missing, multiple or mismatching subtotals are flagged for manual
+review. It never treats the total due as the merchandise subtotal, and doesn't
+allocate tax, freight, discounts or other invoice-level charges. Parser limits
+and unmatched lines are disclosed. A matching subtotal is a cross-check, not
+proof of correct OCR values or complete recognition. Edited extracted text
+must be parsed again before approval.
+
+The final inventory review previews **all selected** updates together, including
+the number of new or existing ingredients, selected purchase-line total,
+each affected recipe's food cost and food contribution per serving, food-cost
+percentage, food contribution margin and calculated target selling price.
+Unchecking a line or changing a match refreshes the projection.
+The same validator and purchase-term projection drive the actual update.
+Conflicting matches, duplicate new names, invalid purchase terms, and duplicate
+supplier SKU assignments block approval. Existing ingredient identity and
+unedited usable yield remain intact. No selling price is changed automatically.
+Inventory here means saved purchasing terms and costs, not physical stock on
+hand, sales or POS data.
+
+Regression coverage includes photo OCR and scanned PDF OCR through subtotal
+validation, dual approval (including cancellation), combined ingredient
+updates, recalculated menu figures, retained sale prices, price history
+and report export. Text PDF parsing is tested separately; tests use synthetic
+invoices, not validated real supplier templates. Native iPhone Safari and
+real-world supplier invoices still require field testing.
 
 ## Price Watch
 

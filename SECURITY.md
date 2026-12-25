@@ -30,5 +30,7 @@ Price Watch stores up to 100 observations per ingredient in browser storage, inc
 
 Report CSVs and printed/PDF reports contain saved workspace business data and are generated locally. They are not posted to a server. Formula-like text in CSV fields is escaped defensively; use care when opening any spreadsheet file, and never share private reports publicly.
 
+Invoice subtotal checks are advisory and cannot guarantee OCR accuracy. Menu projections are estimates from the current saved recipe inputs; they do not post payments, inventory stock transactions, POS changes or selling-price changes.
+
 There is no production security guarantee. Report issues against the latest
 main branch; fixes are best-effort during prototype development.
