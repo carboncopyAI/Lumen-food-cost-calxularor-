@@ -48,7 +48,7 @@ function setup() {
     globalThis.engine = {cost, compute, parsedCSV, csvRows, renderM,
       openDemo, setInventory(value){db.inventory=value}, setMenu(value){db.menu=value},
       getInventory(){return db.inventory}, setPending(value){pending=value},
-      getPending(){return pending}, resetImport};
+      getPending(){return pending}, resetImport, validateBackup};
     })();`), context);
   return { engine: context.engine, ids, messages };
 }
@@ -388,4 +388,40 @@ test('extraction exposes unmatched line count and parser truncation limits',()=>
  assert.equal(x.rows.length,1);assert.equal(x.skippedCount,1);
  const capped=InvoiceCore.suggestions(Array.from({length:101},(_,i)=>'Turkey '+i+' 10 lb 60.00').join('\n'));
  assert.equal(capped.rows.length,100);assert.equal(capped.truncated,true);
+});
+
+test('backup validation accepts saved numeric strings and versionless compatible records',()=>{
+ const {engine}=setup();
+ const backup={inventory:[ingredient],menu:[{...recipe,id:'recipe1',servings:'1',sell:'6'}]};
+ const result=engine.validateBackup(backup);
+ assert.equal(result.data.inventory[0].price,48);
+ assert.equal(result.data.menu[0].sell,6);
+ assert.equal(result.data.watchThreshold,10);
+ assert.equal(result.warnings,0);
+ assert.equal(engine.getInventory().length,0);
+});
+test('backup validation rejects malformed IDs, unsafe units and ambiguous lookup codes',()=>{
+ const {engine}=setup(),valid={version:3,inventory:[ingredient],menu:[{...recipe,id:'recipe1'}]};
+ for(const bad of [
+  {...valid,version:4},
+  {...valid,inventory:[{...ingredient,name:12}]},
+  {...valid,inventory:[{...ingredient,id:null}]},
+  {...valid,inventory:[ingredient,ingredient]},
+  {...valid,inventory:[{...ingredient,unit:'constructor'}]},
+  {...valid,inventory:[{...ingredient,price:null}]},
+  {...valid,inventory:[{...ingredient,qty:'Infinity'}]},
+  {...valid,inventory:[{...ingredient,priceHistory:[null]}]},
+  {...valid,inventory:[{...ingredient,barcode:'001'},{...ingredient,id:'other',barcode:'001'}]},
+  {...valid,inventory:[{...ingredient,supplierRefs:[{supplier:'Demo',sku:'SKU1'}]},{...ingredient,id:'other',supplierRefs:[{supplier:' demo ',sku:'SKU1'}]}]},
+  {...valid,menu:[{...recipe,id:'recipe1',lines:[null]}]},
+  {...valid,menu:[{...recipe,id:'recipe1'},{...recipe,id:'recipe1'}]},
+  {...valid,watchThreshold:101}
+ ])assert.throws(()=>engine.validateBackup(bad));
+ assert.equal(engine.getInventory().length,0);
+});
+test('backup preserves recipes that need attention without inventing ingredient matches',()=>{
+ const {engine}=setup();
+ const result=engine.validateBackup({version:3,inventory:[],menu:[{...recipe,id:'recipe1'}]});
+ assert.equal(result.warnings,1);
+ assert.equal(result.data.menu[0].lines[0].ingredient,'turkey');
 });
