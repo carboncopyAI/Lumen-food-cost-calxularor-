@@ -401,3 +401,30 @@ test('edited OCR text requires refreshed suggestions and subtotal discrepancies 
  assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$70\.00 matches/);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
 });
+
+test('backup restore never overwrites the current kitchen; invalid and cancelled imports leave it intact',async t=>{
+ const p=await setup(t);await ingredient(p,'Original turkey');
+ const original=await p.locator('#profile').inputValue();
+ const originalBytes=await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original);
+ const payload={version:3,workspace:'Demo restore',inventory:[{id:'new',name:'Restored cheese',price:42,qty:10,unit:'lb',yield:100}],menu:[]};
+ const upload=async value=>p.locator('#file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))});
+ const dialogs=[];
+ const handle=async d=>{dialogs.push(d.message());if(d.type()==='confirm'&&dialogs.length===2)await d.dismiss();else await d.accept()};
+ p.on('dialog',handle);
+ await upload({...payload,inventory:[{...payload.inventory[0],name:12}]});
+ await p.waitForFunction(()=>document.querySelector('#file').value==='');
+ assert.match(dialogs[0],/Cannot import/);
+ await upload(payload);
+ await p.waitForFunction(()=>document.querySelector('#file').value==='');
+ assert.match(dialogs[1],/NEW workspace/);
+ assert.equal(await p.locator('#profile').inputValue(),original);
+ await upload(payload);
+ await p.waitForFunction(()=>document.querySelector('#invList').textContent.includes('Restored cheese')&&document.querySelector('#file').value==='');
+ p.off('dialog',handle);
+ assert.notEqual(await p.locator('#profile').inputValue(),original);
+ assert.equal(await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original),originalBytes);
+ await p.reload();
+ assert.match(await p.textContent('#invList'),/Restored cheese/);
+ await p.selectOption('#profile',original);
+ assert.match(await p.textContent('#invList'),/Original turkey/);
+});
