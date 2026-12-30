@@ -10,7 +10,7 @@ const InvoiceReview = require('../review-core.js');
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function setup({storageAvailable=true}={}) {
+function setup({storageAvailable=true,initialStorage=null}={}) {
   class Element {
     constructor(text = '', value = '') {
       this.textContent = text;
@@ -29,7 +29,7 @@ function setup({storageAvailable=true}={}) {
     focus() {}
   }
   const ids = new Map();
-  const storage = new Map();
+  const storage = initialStorage || new Map();
   const messages = [];
   const localStorage = {
     getItem: key => storage.get(key) ?? null,
@@ -43,7 +43,7 @@ function setup({storageAvailable=true}={}) {
   };
   const context = vm.createContext({
     document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory, ReportCore, InvoiceReview,
-    alert: message => messages.push(message), confirm: () => true
+    alert: message => messages.push(message), confirm: () => true, prompt: () => 'Synthetic workspace'
   });
   // Exercise the actual functions inside the prototype, without copying their logic.
   const marker = 'renderI();renderM()})();';
@@ -52,7 +52,7 @@ function setup({storageAvailable=true}={}) {
     globalThis.engine = {cost, compute, parsedCSV, csvRows, renderM,
       openDemo, setInventory(value){db.inventory=value}, setMenu(value){db.menu=value},
       getInventory(){return db.inventory}, getMenu(){return db.menu}, getThreshold(){return db.watchThreshold}, setPending(value){pending=value},
-      getPending(){return pending}, resetImport, validateBackup};
+      getPending(){return pending}, resetImport, validateBackup, getActive(){return active}, getDB(){return db}, setField(id,value){$(id).value=value}};
     })();`), context);
   return { engine: context.engine, ids, messages, storage, localStorage };
 }
@@ -689,4 +689,171 @@ test('manual saves require a persistently listed workspace even in temporary pre
   assert.equal(JSON.stringify(engine.getInventory()),original);assert.equal(JSON.stringify([...storage]),before);
   assert.equal(ids.get('invForm').classList.contains('hidden'),false);
  }
+});
+
+const plain=value=>JSON.parse(JSON.stringify(value));
+function fillIngredient(t,name){
+ t.ids.get('newInv').onclick();
+ t.ids.get('iName').value=name; t.ids.get('iPrice').value='12'; t.ids.get('iQty').value='2'; t.ids.get('iUnit').value='lb'; t.ids.get('iYield').value='100';
+}
+function fillRecipe(t,name,ingredientName){
+ t.ids.get('newMenu').onclick();
+ t.ids.get('mName').value=name; t.ids.get('mServings').value='1'; t.ids.get('mExtra').value='0'; t.ids.get('mTarget').value='30'; t.ids.get('mSell').value='8';
+ if(ingredientName){
+  const row=t.ids.get('recipeLines').children[0];
+  const selects=[];
+  (function walk(e){ if(e.onchange && e.options) selects.push(e); e.children.forEach(walk); })(row);
+  const ingredient=t.engine.getInventory().find(i=>i.name===ingredientName);
+  selects[0].value=ingredient.id; selects[0].onchange();
+ }
+}
+function saveFirstEdits(t){
+ const id=t.engine.getActive(), key='lumen-v3-'+id;
+ const others=JSON.stringify([...t.storage].filter(([k])=>k!==key));
+ const before=plain(t.engine.getDB());
+ fillIngredient(t,'First synthetic ingredient');
+ t.messages.length=0; t.ids.get('saveInv').onclick();
+ assert.deepEqual(plain(t.messages),[]);
+ assert.equal(t.ids.get('invForm').classList.contains('hidden'),true);
+ fillRecipe(t,'First synthetic recipe','First synthetic ingredient');
+ t.messages.length=0; t.ids.get('saveMenu').onclick();
+ assert.deepEqual(plain(t.messages),[]);
+ assert.equal(t.ids.get('menuForm').classList.contains('hidden'),true);
+ const saved=JSON.parse(t.storage.get(key));
+ assert.equal(saved.inventory.length,before.inventory.length+1);
+ assert.equal(saved.inventory.at(-1).name,'First synthetic ingredient');
+ assert.equal(saved.menu.length,before.menu.length+1);
+ assert.equal(saved.menu.at(-1).name,'First synthetic recipe');
+ assert.equal(saved.menu.at(-1).lines[0].ingredient,saved.inventory.at(-1).id);
+ assert.deepEqual(plain(t.engine.getDB()),saved);
+ assert.equal(JSON.stringify([...t.storage].filter(([k])=>k!==key)),others);
+ const reloaded=setup({initialStorage:new Map(t.storage)});
+ assert.equal(reloaded.engine.getActive(),id);
+ assert.equal(reloaded.engine.getInventory().filter(i=>i.name==='First synthetic ingredient').length,1);
+ assert.equal(reloaded.engine.getMenu().filter(m=>m.name==='First synthetic recipe').length,1);
+}
+
+test('brand-new user with empty storage saves first manual ingredient and recipe',()=>{
+ const t=setup();
+ assert.equal(t.engine.getActive(),'default');
+ assert.equal(t.storage.has('lumen-v3-default'),false);
+ saveFirstEdits(t);
+});
+
+test('newly created workspace saves first manual ingredient and recipe without changing other workspaces',()=>{
+ const t=setup();
+ fillIngredient(t,'Default kitchen ingredient'); t.ids.get('saveInv').onclick();
+ const original=t.storage.get('lumen-v3-default');
+ t.ids.get('newProfile').onclick();
+ assert.match(t.engine.getActive(),/^p-/);
+ assert.equal(t.engine.getInventory().length,0);
+ saveFirstEdits(t);
+ assert.equal(t.storage.get('lumen-v3-default'),original);
+});
+
+test('demo workspace saves later manual ingredients and recipes and keeps earlier demo edits',()=>{
+ const t=setup();
+ t.ids.get('demoProfile').onclick();
+ assert.match(t.engine.getActive(),/^demo-/);
+ findAction(t.ids.get('invList'),'Edit','Turkey breast')();
+ t.ids.get('iPrice').value='55'; t.ids.get('saveInv').onclick();
+ findAction(t.ids.get('menuList'),'Edit recipe','Turkey cheddar sandwich')();
+ t.ids.get('mSell').value='10'; t.ids.get('saveMenu').onclick();
+ assert.deepEqual(plain(t.messages),[]);
+ saveFirstEdits(t);
+ const key='lumen-v3-'+t.engine.getActive();
+ const saved=JSON.parse(t.storage.get(key));
+ assert.equal(saved.inventory.find(i=>i.id==='demo-turkey').price,55);
+ assert.equal(Number(saved.menu.find(m=>m.id==='demo-sandwich').sell),10);
+ assert.equal(t.storage.has('lumen-v3-default'),false);
+});
+
+const legacyKitchen=()=>({
+ inventory:[
+  {id:'turkey',name:'Turkey',price:48,qty:10,unit:'lb',yield:80},
+  {id:'cheese',name:'Cheese',price:42,qty:10,unit:'lb',yield:100,barcode:'00999'},
+  {id:'ham',name:'Ham',price:30,qty:10,unit:'lb',yield:100,barcode:'00999'}
+ ],
+ menu:[{id:'old-sandwich',name:'Sandwich',servings:1,extra:0,target:30,sell:6,lines:[{ingredient:'turkey',quantity:4,unit:'oz'}]}]
+});
+const legacyCases=[
+ ['pre-workspace data under lumen-v3',()=>new Map([['lumen-v3',JSON.stringify(legacyKitchen())]]),'default'],
+ ['default workspace without an active-workspace key',()=>new Map([
+  ['lumen-v3-workspaces',JSON.stringify([{id:'default',name:'My Kitchen'}])],
+  ['lumen-v3-default',JSON.stringify(legacyKitchen())]
+ ]),'default'],
+ ...['default','p-earlier','demo-earlier','restore-earlier'].map(id=>[
+  'earlier workspace '+id,()=>new Map([
+   ['lumen-v3-workspaces',JSON.stringify(id==='default'?[{id,name:'Earlier kitchen'}]:[{id:'default',name:'My Kitchen'},{id,name:'Earlier kitchen'}])],
+   ['lumen-v3-active',id],
+   ['lumen-v3-'+id,JSON.stringify(legacyKitchen())],
+   ...(id==='default'?[]:[['lumen-v3-default',JSON.stringify({inventory:[],menu:[]})]])
+  ]),id
+ ])
+];
+for(const [label,initial,id] of legacyCases){
+ test('manual edits still save in '+label,()=>{
+  const storage=initial(), t=setup({initialStorage:storage}), key='lumen-v3-'+id;
+  assert.equal(t.engine.getActive(),id);
+  assert.equal(t.engine.getInventory().length,3);
+  const others=JSON.stringify([...storage].filter(([k])=>k!==key));
+  const before=JSON.stringify([...storage]), memory=JSON.stringify(t.engine.getDB());
+  findAction(t.ids.get('invList'),'Edit','Turkey')();
+  t.ids.get('iPrice').value='52';
+  const realSet=t.localStorage.setItem;
+  t.localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');return realSet(k,v);};
+  t.ids.get('saveInv').onclick();
+  assert.match(t.messages.at(-1),/Could not save changes.*No changes were applied/);
+  assert.equal(JSON.stringify([...storage]),before);
+  assert.equal(JSON.stringify(t.engine.getDB()),memory);
+  assert.equal(t.ids.get('iPrice').value,'52');
+  assert.equal(t.ids.get('invForm').classList.contains('hidden'),false);
+  t.localStorage.setItem=realSet; t.messages.length=0; t.ids.get('saveInv').onclick();
+  assert.deepEqual(plain(t.messages),[]);
+  let saved=JSON.parse(storage.get(key));
+  assert.deepEqual(saved.inventory[0].priceHistory.map(h=>[h.source,h.price]),[['baseline',48],['manual',52]]);
+  assert.deepEqual(saved.inventory.slice(1),legacyKitchen().inventory.slice(1));
+  assert.deepEqual(saved.menu,legacyKitchen().menu);
+
+  findAction(t.ids.get('invList'),'Edit','Cheese')();
+  t.ids.get('iName').value='Cheddar'; t.ids.get('saveInv').onclick();
+  findAction(t.ids.get('menuList'),'Edit recipe','Sandwich')();
+  t.ids.get('mSell').value='7'; t.ids.get('saveMenu').onclick();
+  assert.deepEqual(plain(t.messages),[]);
+  saved=JSON.parse(storage.get(key));
+  assert.equal(saved.inventory[1].name,'Cheddar');
+  assert.equal(saved.inventory[1].barcode,'00999');
+  assert.equal(Number(saved.menu[0].sell),7);
+  assert.equal(JSON.stringify([...storage].filter(([k])=>k!==key)),others);
+  saveFirstEdits(t);
+ });
+}
+
+test('preview-only mode refuses barcode, threshold, deletion and duplication without claiming success',()=>{
+ const t=setup({storageAvailable:false});
+ t.engine.openDemo();
+ const before=JSON.stringify(t.engine.getDB());
+ const stored=JSON.stringify([...t.storage]);
+ t.engine.setField('barcodeInput','00123'); t.engine.setField('barcodeIngredient','demo-roll');
+ t.messages.length=0; t.ids.get('linkBarcode').onclick();
+ assert.match(t.messages.at(-1),/Could not save changes.*No changes were applied/);
+ assert.match(t.ids.get('scanMessage').textContent,/Could not save changes/);
+ assert.doesNotMatch(t.ids.get('scanMessage').textContent,/linked and saved/);
+ assert.equal(t.ids.get('barcodeInput').value,'00123');
+ assert.equal(JSON.stringify(t.engine.getDB()),before);
+
+ t.engine.setField('watchThreshold','25');
+ t.messages.length=0; t.ids.get('saveThreshold').onclick();
+ assert.match(t.messages.at(-1),/Could not save changes/);
+ assert.match(t.ids.get('thresholdStatus').textContent,/Could not save/);
+ assert.doesNotMatch(t.ids.get('thresholdStatus').textContent,/Saved for this workspace/);
+ assert.equal(t.ids.get('watchThreshold').value,'25');
+ assert.equal(t.engine.getThreshold(),undefined);
+ assert.equal(JSON.stringify(t.engine.getDB()),before);
+
+ findAction(t.ids.get('invList'),'Delete','Cheddar cheese')();
+ assert.equal(JSON.stringify(t.engine.getDB()),before);
+ findAction(t.ids.get('menuList'),'Duplicate','Turkey cheddar sandwich')();
+ assert.equal(t.engine.getMenu().length,1);
+ assert.equal(JSON.stringify([...t.storage]),stored);
 });
