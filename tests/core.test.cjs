@@ -26,6 +26,8 @@ function setup({storageAvailable=true,initialStorage=null}={}) {
     replaceChildren(...children) { this.children = children; }
     get options() { return this.children; }
     setAttribute() {}
+    addEventListener() {}
+    removeAttribute() {}
     focus() {}
   }
   const ids = new Map();
@@ -42,7 +44,7 @@ function setup({storageAvailable=true,initialStorage=null}={}) {
     addEventListener() {}
   };
   const context = vm.createContext({
-    document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory, ReportCore, InvoiceReview,
+    document, window: {localStorage,addEventListener() {}}, Option: Element, InvoiceCore, PriceHistory, ReportCore, InvoiceReview,
     alert: message => messages.push(message), confirm: () => true, prompt: () => 'Synthetic workspace'
   });
   // Exercise the actual functions inside the prototype, without copying their logic.
