@@ -148,9 +148,17 @@ price history or linked recipe totals are changed in memory. If the write
 fails (for example, insufficient browser storage), no update is applied and
 reviewed rows remain in the open app for retry. Export your current kitchen
 backup before freeing storage or reopening in another browser; pending review
-rows are temporary and will not survive a reload. This guard applies to
-invoice/CSV approval, not every manual editor action; embedded preview mode
-may still be temporary.
+rows are temporary and will not survive a reload.
+
+Manual ingredient and recipe saves, deletion and recipe duplication, supplier
+code removal, barcode linking and price-watch threshold changes use the same
+durable-write guard. A failed write leaves the saved records and derived costs
+unchanged, reports an explicit error and keeps an open editor's input for retry.
+The demo and workspace initialization still support a temporary preview when
+storage is blocked; saving kitchen edits or approving imports requires a
+persisted workspace. Open the hosted app in a normal browser for actual edits.
+This is not a guarantee against browser eviction or simultaneous edits in
+multiple tabs. Export backups regularly.
 Inventory here means saved purchasing terms and costs, not physical stock on
 hand, sales or POS data.
 
