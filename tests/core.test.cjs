@@ -456,3 +456,27 @@ test('extraction exposes unmatched line count and parser truncation limits',()=>
  const capped=InvoiceCore.suggestions(Array.from({length:101},(_,i)=>'Turkey '+i+' 10 lb 60.00').join('\n'));
  assert.equal(capped.rows.length,100);assert.equal(capped.truncated,true);
 });
+
+test('legacy duplicate barcodes do not block updates that leave barcodes unchanged',()=>{
+ const {engine,ids,messages}=setup();
+ // Main 0.8.1 could save two new CSV ingredients that shared one barcode.
+ const legacy=[{...ingredient,barcode:'555'},{...ingredient,id:'ham',name:'Ham',price:50,barcode:'555'}];
+ engine.setInventory(legacy.map(i=>({...i})));
+ const invoiceRow={id:'p1',name:'Turkey',price:60,qty:10,unit:'lb',yield:100,yieldEdited:false,barcode:'',invoice:true,supplier:'',sku:'',unresolved:false,remember:false,existingId:'turkey',approved:true};
+ engine.setPending([invoiceRow]);messages.length=0;ids.get('applyUpdates').onclick();
+ assert.equal(engine.getInventory()[0].price,60,messages.at(-1));
+ assert.equal(engine.getInventory()[0].barcode,'555');
+ engine.setInventory(legacy.map(i=>({...i})));
+ engine.setPending(engine.parsedCSV('name,price,quantity,unit\nTurkey,62,10,lb'));
+ messages.length=0;ids.get('applyUpdates').onclick();
+ assert.equal(engine.getInventory()[0].price,62,messages.at(-1));
+ assert.equal(engine.getInventory()[1].price,50);
+ // Updates that newly assign a barcode already saved elsewhere are still blocked.
+ engine.setInventory([{...ingredient,barcode:''},{...ingredient,id:'ham',name:'Ham',price:50,barcode:'555'}]);
+ const claim=engine.parsedCSV('name,price,quantity,unit,barcode\nTurkey,62,10,lb,555');
+ Object.assign(claim[0],{existingId:'turkey',unresolved:false,manualMatch:true});
+ engine.setPending(claim);
+ messages.length=0;ids.get('applyUpdates').onclick();
+ assert.match(messages.at(-1),/Barcode already belongs/);
+ assert.equal(engine.getInventory()[0].price,48);
+});

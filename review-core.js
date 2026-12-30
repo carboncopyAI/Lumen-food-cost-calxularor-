@@ -46,7 +46,7 @@
  // Validate once for both preliminary projections and final inventory approval.
  // Nothing here mutates the saved inventory, supplier refs, or price history.
  function prepare(rows,inventory,menu){
-  const accepted=rows.filter(x=>x.approved),usedIds=new Set(),usedCodes=new Set(),newNames=new Set(),usedBarcodes=new Set();
+  const accepted=rows.filter(x=>x.approved),usedIds=new Set(),usedCodes=new Set(),newNames=new Set(),usedBarcodes=Object.assign(new Set(),{assigned:new Set()});
   const changes=[];
   const fail=message=>({ok:false,error:message,changes:[],impacts:[]});
   if(!accepted.length)return fail('Select at least one line to review.');
@@ -72,9 +72,16 @@
    const next={...old,id:old?.id||'',name:old?old.name:x.name,price:x.price,qty:x.qty,unit:x.unit,yield:selectedYield(x,old),barcode:x.barcode||old?.barcode||''};
    if(!History.snapshot(next)||(x.invoice&&!Invoice.valid(next)))return fail('Invalid invoice or CSV quantity, price, unit or yield.');
    if(next.barcode){
-    if(usedBarcodes.has(next.barcode)||inventory.some(i=>i.id!==x.existingId&&i.barcode===next.barcode))
+    // Only a barcode this approval newly assigns can create a duplicate. Legacy
+    // inventory may already share a barcode; keeping it unchanged must not block
+    // price updates. Two selected lines still cannot end with the same barcode
+    // unless both simply keep their own saved barcode.
+    const assigns=!old||(old.barcode||'')!==next.barcode;
+    const repeated=assigns?usedBarcodes.has(next.barcode):usedBarcodes.assigned.has(next.barcode);
+    if(repeated||(assigns&&inventory.some(i=>i.id!==x.existingId&&i.barcode===next.barcode)))
      return fail('Barcode already belongs to another ingredient or appears twice in selected lines. Verify the CSV or select only one line.');
     usedBarcodes.add(next.barcode);
+    if(assigns)usedBarcodes.assigned.add(next.barcode);
    }
    if(x.remember){
     const key=JSON.stringify([Invoice.supplierKey(x.supplier),Invoice.skuKey(x.sku)]);
