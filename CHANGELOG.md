@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — iPhone and multi-photo invoice selection
+
+- Select up to five photos of one invoice or a single PDF; process photos sequentially with a shared local OCR worker.
+- Accept HEIC/HEIF when the browser can decode it, with explicit screenshot/JPEG fallback on decode failure.
+- Validate file types, limits, and mixed PDF/photo selections before extraction; show selected names and progress.
+- No invoice file is uploaded; every extracted line still requires manual review.
+
 ## Unreleased — durable manual kitchen changes
 
 - Require persistent storage before manual ingredient and recipe saves, deletions, recipe duplication, supplier code removal, barcode linking and price-watch threshold changes.

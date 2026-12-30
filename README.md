@@ -84,7 +84,7 @@ Avoid importing concurrently in multiple tabs.
 
 ## Invoice import preview
 
-1. Open **Import & Scan**, then choose a PDF, PNG, JPEG or WebP invoice.
+1. Open **Import & Scan**, then choose up to five photos of the same invoice in page order, or one PDF. On iPhone, choose Photo Library and select the pictures together.
    A synthetic downloadable PDF is linked in the importer.
 2. Select **Extract invoice locally** or paste text manually.
 3. Inspect the extracted text and suggestions. Edit ingredient names, bulk
@@ -115,9 +115,7 @@ are not guessed. This is a generic explicit-layout parser, not a verified parser
 specific real suppliers.  A common OCR lookalike (1b for lb) is flagged as a possible correction, with the original text visible and the line unchecked. Invoices vary; expect some missing or incorrect OCR
 suggestions and always compare with the original document. Yield defaults to 100%.
 
-Limits: files up to 12 MB, PDFs up to 5 pages, English OCR only. Scanned pages
-with little selectable text fall back to OCR; mixed text/image pages may need a
-separate screenshot/photo. Large images are downscaled to bound browser memory.
+Limits: one PDF up to 12 MB and 5 pages, or up to 5 JPEG, PNG, WebP or HEIC/HEIF photos (24 MB each, 60 MB combined). HEIC/HEIF depends on the browser’s native image decoder; if it fails, use a cropped screenshot or JPEG. Photos are processed sequentially, in selection order, with one OCR worker. Avoid overlapping photos and review duplicate/missing lines. English OCR only. Scanned PDF pages with little selectable text fall back to OCR; mixed text/image pages may need a separate screenshot/photo. Large images are downscaled before OCR.
 The first OCR use downloads same-origin engine/model assets; recognition
 happens on-device. No invoice, extracted text, or photo is sent to a server.
 Raw invoice data and drafts are not saved; changing workspaces clears them.
