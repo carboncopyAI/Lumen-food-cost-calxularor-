@@ -93,6 +93,30 @@ test('CSV review never applies without approval and duplicate matches are reject
   await p.click('#tabInv');
   assert.match(await p.textContent('#invList'),/\$60\.00 for 10 lb/);
 });
+test('CSV name/barcode conflicts require manual resolution and blank yields retain kitchen costs', async t=>{
+ const p=await setup(t);
+ await ingredient(p,'Turkey');
+ await ingredient(p,'Cheese','42','10','90');
+ await p.click('#tabImport');
+ await p.fill('#barcodeInput','0002');
+ await p.locator('#barcodeIngredient').selectOption({label:'Cheese'});
+ await p.click('#linkBarcode');
+ await loadCsv(p,'name,price,quantity,unit,barcode\nTurkey,60,10,lb,0002');
+ assert.match(await p.textContent('#pendingRows'),/Conflicting or duplicate name\/barcode match/);
+ assert.match(await p.textContent('#approvalSummary'),/Resolve before approval/);
+ await p.selectOption('#pendingMatch-0',{label:'Match: Turkey'});
+ assert.match(await p.textContent('#approvalSummary'),/Barcode already belongs/);
+ await p.selectOption('#pendingMatch-0',{label:'Match: Cheese'});
+ assert.match(await p.textContent('#pendingRows'),/90% usable/);
+ assert.match(await p.textContent('#approvalSummary'),/1 ingredient update/);
+ const accept=d=>d.accept();p.on('dialog',accept);
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#pendingRows').children.length===0);
+ p.off('dialog',accept);
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'),/Cheese.*\$60\.00 for 10 lb · 90% usable/s);
+ assert.match(await p.textContent('#invList'),/Turkey.*\$48\.00 for 10 lb · 80% usable/s);
+});
 test('pending imports are cleared on workspace changes', async t => {
   const p = await setup(t);
   await ingredient(p);
@@ -400,4 +424,25 @@ test('edited OCR text requires refreshed suggestions and subtotal discrepancies 
  p.once('dialog',d=>d.accept());await p.click('#suggestInvoice');
  assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$70\.00 matches/);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
+});
+
+test('invoice price update still applies when legacy inventory already shares a barcode',async t=>{
+ const p=await setup(t);
+ await p.evaluate(()=>localStorage.setItem('lumen-v3-default',JSON.stringify({inventory:[
+  {id:'a',name:'Turkey',price:48,qty:10,unit:'lb',yield:80,barcode:'555'},
+  {id:'b',name:'Ham',price:50,qty:10,unit:'lb',yield:80,barcode:'555'}],menu:[]})));
+ await p.reload();
+ await p.click('#tabImport');
+ await p.fill('#extractedText','Turkey 10 lb 60.00');
+ await p.click('#suggestInvoice');
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ await p.click('#stageInvoice');
+ const dialogs=[];const accept=d=>{dialogs.push(d.message());return d.accept()};
+ p.on('dialog',accept);
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#pendingRows').children.length===0||document.querySelector('#approvalSummary').textContent.includes('Resolve'));
+ p.off('dialog',accept);
+ assert.ok(!dialogs.some(m=>/Barcode already belongs/.test(m)),dialogs.join(' | '));
+ const saved=await p.evaluate(()=>JSON.parse(localStorage.getItem('lumen-v3-default')).inventory.map(i=>[i.name,i.price,i.barcode]));
+ assert.deepEqual(saved,[['Turkey',60,'555'],['Ham',50,'555']]);
 });

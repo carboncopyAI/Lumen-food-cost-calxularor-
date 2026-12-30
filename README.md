@@ -189,7 +189,18 @@ packaging. At a 30% target food cost, its suggested price is $5.00.
 
 A sample supplier CSV is available in [examples/supplier-template.csv](examples/supplier-template.csv).
 Price means the total purchase price for the quantity, not price per unit.
-Yield is a percentage; barcode is optional.
+Yield is a percentage; barcode is optional. A blank or omitted yield retains the saved
+yield for a matched ingredient and defaults to 100% for a new one. Incoming
+descriptions never rename matched ingredients. The importer accepts quoted CSV
+(with embedded commas/newlines and doubled quotation marks), optional BOM, and
+reordered headers. Each record must have the same field count as the header;
+header names must be unique. Use plain unsigned decimal numbers (no currency
+symbols or scientific notation) and supported measurement units. Barcodes are
+kept as text, including leading zeros. Conflicting or duplicate name/barcode
+matches, incompatible units and a changed saved barcode require explicit
+resolution. A barcode already assigned to another ingredient or repeated
+among selected lines blocks approval. Review projections before applying.
+Unknown columns are ignored.
 
 ## Tests
 
