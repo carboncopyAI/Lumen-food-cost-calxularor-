@@ -425,3 +425,24 @@ test('edited OCR text requires refreshed suggestions and subtotal discrepancies 
  assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$70\.00 matches/);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
 });
+
+test('invoice price update still applies when legacy inventory already shares a barcode',async t=>{
+ const p=await setup(t);
+ await p.evaluate(()=>localStorage.setItem('lumen-v3-default',JSON.stringify({inventory:[
+  {id:'a',name:'Turkey',price:48,qty:10,unit:'lb',yield:80,barcode:'555'},
+  {id:'b',name:'Ham',price:50,qty:10,unit:'lb',yield:80,barcode:'555'}],menu:[]})));
+ await p.reload();
+ await p.click('#tabImport');
+ await p.fill('#extractedText','Turkey 10 lb 60.00');
+ await p.click('#suggestInvoice');
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ await p.click('#stageInvoice');
+ const dialogs=[];const accept=d=>{dialogs.push(d.message());return d.accept()};
+ p.on('dialog',accept);
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#pendingRows').children.length===0||document.querySelector('#approvalSummary').textContent.includes('Resolve'));
+ p.off('dialog',accept);
+ assert.ok(!dialogs.some(m=>/Barcode already belongs/.test(m)),dialogs.join(' | '));
+ const saved=await p.evaluate(()=>JSON.parse(localStorage.getItem('lumen-v3-default')).inventory.map(i=>[i.name,i.price,i.barcode]));
+ assert.deepEqual(saved,[['Turkey',60,'555'],['Ham',50,'555']]);
+});

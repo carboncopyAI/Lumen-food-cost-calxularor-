@@ -6,6 +6,7 @@
 - Resolve conflicting name/barcode matches manually; prevent duplicate barcode writes and stale automatic matches.
 - Preserve matched ingredient identity and saved yield when CSV yield is blank; show incoming and saved barcodes in review.
 - Add synthetic CSV regression and browser coverage.
+- Allow invoice and CSV price updates that keep an unchanged barcode already shared by legacy duplicate records; newly assigned duplicate barcodes are still blocked.
 
 ## 0.8.1 — invoice-to-menu integrity
 
