@@ -642,3 +642,103 @@ test('manual ingredient and recipe edits survive storage failure without losing 
  assert.deepEqual(after.menu[0].lines,original.menu[0].lines.map(l=>({...l})));
  await p.click('#tabMenu');assert.match(await p.textContent('#menuList'),/Turkey cheddar sandwich.*\$3\.40.*Contribution \$7\.10/s);
 });
+
+test('first manual saves persist for a new user, a new workspace, the demo and earlier saved workspaces',async t=>{
+ const p=await setup(t);
+ p.on('dialog',d=>d.type()==='prompt'?d.accept('Synthetic workspace'):d.accept());
+ const readWorkspace=()=>p.evaluate(()=>{
+  const id=localStorage.getItem('lumen-v3-active')||'default';
+  return {id,data:JSON.parse(localStorage.getItem('lumen-v3-'+id)||'null')};
+ });
+ async function saveAndReload(){
+  const initial=await readWorkspace();
+  const others=await p.evaluate(()=>{
+   const id=localStorage.getItem('lumen-v3-active')||'default';
+   return Object.fromEntries(Object.keys(localStorage).filter(k=>k!=='lumen-v3-'+id).sort().map(k=>[k,localStorage.getItem(k)]));
+  });
+  await p.click('#tabInv');
+  await ingredient(p,'First synthetic ingredient','12','2','100');
+  await p.click('#tabMenu');
+  await p.click('#newMenu');
+  await p.fill('#mName','First synthetic recipe');
+  await p.locator('#recipeLines select').nth(0).selectOption({label:'First synthetic ingredient'});
+  await p.locator('#recipeLines input').fill('4');
+  await p.locator('#recipeLines select').nth(1).selectOption('oz');
+  await p.fill('#mSell','8');
+  await p.click('#saveMenu');
+  const saved=await readWorkspace();
+  assert.equal(saved.id,initial.id);
+  assert.equal(saved.data.inventory.filter(i=>i.name==='First synthetic ingredient').length,1);
+  assert.equal(saved.data.menu.filter(m=>m.name==='First synthetic recipe').length,1);
+  await p.reload();
+  assert.deepEqual(await readWorkspace(),saved);
+  assert.equal(await p.locator('#profile').inputValue(),saved.id);
+  await p.click('#tabInv');
+  assert.match(await p.textContent('#invList'),/First synthetic ingredient/);
+  await p.click('#tabMenu');
+  assert.match(await p.textContent('#menuList'),/First synthetic recipe/);
+  const afterOthers=await p.evaluate(()=>{
+   const id=localStorage.getItem('lumen-v3-active')||'default';
+   return Object.fromEntries(Object.keys(localStorage).filter(k=>k!=='lumen-v3-'+id).sort().map(k=>[k,localStorage.getItem(k)]));
+  });
+  assert.deepEqual(afterOthers,others);
+ }
+ assert.equal((await readWorkspace()).data,null);
+ await saveAndReload();
+ await p.click('#newProfile');
+ assert.match((await readWorkspace()).id,/^p-/);
+ await saveAndReload();
+ await p.click('#demoProfile');
+ assert.match((await readWorkspace()).id,/^demo-/);
+ await saveAndReload();
+
+ for(const legacy of [true,false]){
+  await p.goto('about:blank');
+  await p.goto(url);
+  await p.evaluate(legacy=>{
+   localStorage.clear();
+   const data={inventory:[{id:'old',name:'Earlier turkey',price:48,qty:10,unit:'lb',yield:80}],
+    menu:[{id:'old-recipe',name:'Earlier recipe',servings:1,extra:0,target:30,sell:6,lines:[{ingredient:'old',quantity:4,unit:'oz'}]}]};
+   if(legacy)localStorage.setItem('lumen-v3',JSON.stringify(data));
+   else{
+    localStorage.setItem('lumen-v3-workspaces',JSON.stringify([{id:'default',name:'My Kitchen'},{id:'p-earlier',name:'Earlier kitchen'}]));
+    localStorage.setItem('lumen-v3-active','p-earlier');
+    localStorage.setItem('lumen-v3-p-earlier',JSON.stringify(data));
+   }
+  },legacy);
+  await p.reload();
+  await p.click('#tabInv');
+  assert.match(await p.textContent('#invList'),/Earlier turkey/);
+  await saveAndReload();
+  const saved=await readWorkspace();
+  assert.equal(saved.data.inventory[0].name,'Earlier turkey');
+  assert.equal(saved.data.menu[0].name,'Earlier recipe');
+ }
+});
+
+test('preview-only barcode and threshold failures stay explicit and keep the typed values',async t=>{
+ const p=await browser.newPage();
+ t.after(()=>p.close());
+ await p.addInitScript(()=>{Object.defineProperty(window,'localStorage',{get(){throw new Error('blocked')}});});
+ await p.goto(url);
+ const dialogs=[];
+ p.on('dialog',d=>{dialogs.push(d.message());return d.accept();});
+ await p.click('#demoProfile');
+ await p.click('#tabImport');
+ await p.fill('#barcodeInput','00123');
+ await p.selectOption('#barcodeIngredient','demo-roll');
+ await p.click('#linkBarcode');
+ assert.ok(dialogs.some(m=>/Could not save changes.*No changes were applied/.test(m)),dialogs.join(' | '));
+ assert.match(await p.textContent('#scanMessage'),/Could not save changes/);
+ assert.doesNotMatch(await p.textContent('#scanMessage'),/linked and saved/);
+ assert.equal(await p.inputValue('#barcodeInput'),'00123');
+ await p.click('#tabWatch');
+ await p.fill('#watchThreshold','25');
+ await p.click('#saveThreshold');
+ assert.match(await p.textContent('#thresholdStatus'),/Could not save changes/);
+ assert.doesNotMatch(await p.textContent('#thresholdStatus'),/Saved for this workspace/);
+ assert.equal(await p.inputValue('#watchThreshold'),'25');
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'),/Sub rolls/);
+ assert.doesNotMatch(await p.textContent('#invList'),/00123/);
+});
