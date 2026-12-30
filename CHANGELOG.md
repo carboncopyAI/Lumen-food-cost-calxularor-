@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — durable manual kitchen changes
+
+- Require persistent storage before manual ingredient and recipe saves, deletions, recipe duplication, supplier code removal, barcode linking and price-watch threshold changes.
+- Preserve existing data, menu costs and open editor fields on storage failure; report an explicit error and allow retry.
+- Keep the sample/workspace preview path separate; no cloud storage or multi-tab conflict protection.
+- Add regression coverage that new, demo and earlier saved workspaces still persist manual edits, and that preview-only barcode and threshold failures stay explicit.
+
 ## Unreleased — durable invoice approval
 
 - Persist the complete proposed inventory before applying approved invoice/CSV updates or clearing the review.
