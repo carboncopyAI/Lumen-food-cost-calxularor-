@@ -558,6 +558,7 @@ test('CSV approval keeps reviewed rows and original kitchen when persistent stor
  const p=await setup(t);
  await p.click('#demoProfile');
  const workspace=await p.locator('#profile').inputValue(),key='lumen-v3-'+workspace;
+ await p.click('#tabInv');
  const before=await p.evaluate(k=>localStorage.getItem(k),key);
  const original=JSON.parse(before);
  await p.click('#tabImport');
@@ -594,4 +595,197 @@ test('CSV approval keeps reviewed rows and original kitchen when persistent stor
  assert.equal(after.inventory.filter(i=>i.name==='New ingredient').length,1);
  assert.deepEqual(after.menu,original.menu);
  assert.equal(after.inventory.find(i=>i.id==='demo-turkey').priceHistory.length,original.inventory.find(i=>i.id==='demo-turkey').priceHistory.length+1);
+});
+
+test('manual ingredient and recipe saves survive storage failure without changing stored data or the form, then retry and persist',async t=>{
+ const p=await setup(t);
+ await p.click('#demoProfile');
+ const workspace=await p.locator('#profile').inputValue(),key='lumen-v3-'+workspace;
+ await p.click('#tabInv');
+ const before=await p.evaluate(k=>localStorage.getItem(k),key);
+ await p.evaluate(k=>{
+  const set=Storage.prototype.setItem;
+  window.__lumenRestoreSetItem=()=>{Storage.prototype.setItem=set};
+  Storage.prototype.setItem=function(name,value){
+   if(name===k)throw new DOMException('Synthetic quota failure','QuotaExceededError');
+   return set.call(this,name,value);
+  };
+ },key);
+ const dialogs=[],accept=d=>{dialogs.push(d.message());return d.accept()};
+ p.on('dialog',accept);
+ // Ingredient edit.
+ await p.locator('#invList .list',{hasText:'Turkey breast'}).getByRole('button',{name:'Edit'}).click();
+ await p.fill('#iPrice','60');
+ await p.click('#saveInv');
+ await p.waitForFunction(()=>document.body.textContent.length>0);
+ assert.ok(dialogs.some(m=>/Could not save/.test(m)),dialogs.join(' | '));
+ assert.equal(await p.inputValue('#iPrice'),'60');
+ assert.equal(await p.locator('#invForm').isVisible(),true);
+ assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),before);
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$48\.00 for 10 lb/s);
+ await p.evaluate(()=>window.__lumenRestoreSetItem());
+ await p.click('#saveInv');
+ assert.equal(await p.locator('#invForm').isVisible(),false);
+ await p.reload();
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$60\.00 for 10 lb/s);
+ // Recipe edit, with failure again.
+ const mid=await p.evaluate(k=>localStorage.getItem(k),key);
+ await p.evaluate(k=>{
+  const set=Storage.prototype.setItem;
+  window.__lumenRestoreSetItem=()=>{Storage.prototype.setItem=set};
+  Storage.prototype.setItem=function(name,value){
+   if(name===k)throw new DOMException('Synthetic quota failure','QuotaExceededError');
+   return set.call(this,name,value);
+  };
+ },key);
+ await p.click('#tabMenu');
+ await p.locator('#menuList .list',{hasText:'Turkey cheddar sandwich'}).getByRole('button',{name:'Edit recipe'}).click();
+ await p.fill('#mSell','11');
+ dialogs.length=0;
+ await p.click('#saveMenu');
+ assert.ok(dialogs.some(m=>/Could not save/.test(m)),dialogs.join(' | '));
+ assert.equal(await p.inputValue('#mSell'),'11');
+ assert.equal(await p.locator('#menuForm').isVisible(),true);
+ assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),mid);
+ await p.evaluate(()=>window.__lumenRestoreSetItem());
+ await p.click('#saveMenu');
+ await p.reload();
+ await p.click('#tabMenu');
+ await p.locator('#menuList .list',{hasText:'Turkey cheddar sandwich'}).getByRole('button',{name:'Edit recipe'}).click();
+ assert.equal(await p.inputValue('#mSell'),'11');
+ p.off('dialog',accept);
+});
+
+test('Chromium supplier-code removal and barcode linking retain records on failure and persist after retry',async t=>{
+ const p=await setup(t);
+ await p.evaluate(()=>{
+  localStorage.setItem('lumen-v3-default',JSON.stringify({
+   inventory:[
+    {id:'turkey',name:'Turkey',price:48,qty:10,unit:'lb',yield:80,barcode:'',supplierRefs:[{supplier:'Synthetic Foods',sku:'TUR-001'}]},
+    {id:'cheese',name:'Cheese',price:42,qty:10,unit:'lb',yield:100,barcode:'',supplierRefs:[{supplier:'Synthetic Foods',sku:'CHE-002'}]}
+   ],menu:[]
+  }));
+ });
+ await p.reload();
+ await p.click('#tabInv');
+ const dialogs=[];
+ p.on('dialog',d=>{dialogs.push(d.message());return d.accept();});
+ const stored=()=>p.evaluate(()=>localStorage.getItem('lumen-v3-default'));
+ const fail=()=>p.evaluate(()=>{
+  const set=Storage.prototype.setItem;
+  window.__restoreSetItem=()=>{Storage.prototype.setItem=set;};
+  Storage.prototype.setItem=function(k,v){
+   if(k==='lumen-v3-default')throw new DOMException('Synthetic quota failure','QuotaExceededError');
+   return set.call(this,k,v);
+  };
+ });
+ const restore=()=>p.evaluate(()=>window.__restoreSetItem());
+ const turkey=()=>p.locator('#invList .list').filter({has:p.locator('strong',{hasText:/^Turkey$/})});
+ let before=await stored();
+ await fail();
+ await turkey().getByRole('button',{name:'Forget supplier codes'}).click();
+ assert.ok(dialogs.some(m=>/Could not save the supplier code removal.*Nothing was changed/.test(m)),dialogs.join(' | '));
+ assert.equal(await stored(),before);
+ assert.ok((await turkey().textContent()).includes('Synthetic Foods / TUR-001'));
+ await restore();
+ await turkey().getByRole('button',{name:'Forget supplier codes'}).click();
+ assert.equal(await turkey().getByRole('button',{name:'Forget supplier codes'}).count(),0);
+ assert.equal(Object.hasOwn(JSON.parse(await stored()).inventory[0],'supplierRefs'),false);
+ assert.deepEqual(JSON.parse(await stored()).inventory[1].supplierRefs,[{supplier:'Synthetic Foods',sku:'CHE-002'}]);
+
+ await p.click('#tabImport');
+ await p.fill('#barcodeInput','00123');
+ await p.selectOption('#barcodeIngredient','turkey');
+ before=await stored();dialogs.length=0;
+ await fail();
+ await p.click('#linkBarcode');
+ assert.ok(dialogs.some(m=>/Could not save this barcode link/.test(m)),dialogs.join(' | '));
+ assert.equal(await stored(),before);
+ assert.equal(await p.textContent('#scanMessage'),'Barcode not linked. Nothing was changed.');
+ assert.equal(await p.inputValue('#barcodeInput'),'00123');
+ assert.equal(await p.inputValue('#barcodeIngredient'),'turkey');
+ await restore();
+ await p.click('#linkBarcode');
+ assert.equal(await p.textContent('#scanMessage'),'Barcode linked and saved for this workspace.');
+ await p.reload();
+ await p.click('#tabInv');
+ const after=JSON.parse(await stored());
+ assert.equal(after.inventory[0].barcode,'00123');
+ assert.equal(Object.hasOwn(after.inventory[0],'supplierRefs'),false);
+ assert.doesNotMatch(await turkey().textContent(),/TUR-001/);
+});
+
+test('Chromium first manual saves work for a new user, a new workspace, the demo and earlier saved workspaces',async t=>{
+ const p=await setup(t);
+ p.on('dialog',d=>d.type()==='prompt'?d.accept('Synthetic workspace'):d.accept());
+ const readWorkspace=()=>p.evaluate(()=>{
+  const id=localStorage.getItem('lumen-v3-active')||'default';
+  return {id,data:JSON.parse(localStorage.getItem('lumen-v3-'+id)||'null')};
+ });
+ async function saveAndReload(){
+  const initial=await readWorkspace();
+  const others=await p.evaluate(()=>{
+   const id=localStorage.getItem('lumen-v3-active')||'default';
+   return Object.fromEntries(Object.keys(localStorage).filter(k=>k!=='lumen-v3-'+id).sort().map(k=>[k,localStorage.getItem(k)]));
+  });
+  await p.click('#tabInv');
+  await ingredient(p,'First synthetic ingredient','12','2','100');
+  await p.click('#tabMenu');
+  await p.click('#newMenu');
+  await p.fill('#mName','First synthetic recipe');
+  await p.locator("#recipeLines select").nth(0).selectOption({label:"First synthetic ingredient"});
+  await p.locator('#recipeLines input').fill('4');
+  await p.locator('#recipeLines select').nth(1).selectOption('oz');
+  await p.fill('#mSell','8');
+  await p.click('#saveMenu');
+  const saved=await readWorkspace();
+  assert.equal(saved.id,initial.id);
+  assert.equal(saved.data.inventory.filter(i=>i.name==='First synthetic ingredient').length,1);
+  assert.equal(saved.data.menu.filter(m=>m.name==='First synthetic recipe').length,1);
+  await p.reload();
+  assert.deepEqual(await readWorkspace(),saved);
+  assert.equal(await p.locator('#profile').inputValue(),saved.id);
+  await p.click('#tabInv');
+  assert.match(await p.textContent('#invList'),/First synthetic ingredient/);
+  await p.click('#tabMenu');
+  assert.match(await p.textContent('#menuList'),/First synthetic recipe/);
+  const afterOthers=await p.evaluate(()=>{
+   const id=localStorage.getItem('lumen-v3-active')||'default';
+   return Object.fromEntries(Object.keys(localStorage).filter(k=>k!=='lumen-v3-'+id).sort().map(k=>[k,localStorage.getItem(k)]));
+  });
+  assert.deepEqual(afterOthers,others);
+ }
+
+ assert.equal((await readWorkspace()).data,null);
+ await saveAndReload();
+ await p.click('#newProfile');
+ assert.match((await readWorkspace()).id,/^p-/);
+ await saveAndReload();
+ await p.click('#demoProfile');
+ assert.match((await readWorkspace()).id,/^demo-/);
+ await saveAndReload();
+
+ for(const legacy of [true,false]){
+  await p.goto('about:blank');
+  await p.goto(url);
+  await p.evaluate(legacy=>{
+   localStorage.clear();
+   const data={inventory:[{id:'old',name:'Earlier turkey',price:48,qty:10,unit:'lb',yield:80}],
+    menu:[{id:'old-recipe',name:'Earlier recipe',servings:1,extra:0,target:30,sell:6,lines:[{ingredient:'old',quantity:4,unit:'oz'}]}]};
+   if(legacy)localStorage.setItem('lumen-v3',JSON.stringify(data));
+   else{
+    localStorage.setItem('lumen-v3-workspaces',JSON.stringify([{id:'default',name:'My Kitchen'},{id:'p-earlier',name:'Earlier kitchen'}]));
+    localStorage.setItem('lumen-v3-active','p-earlier');
+    localStorage.setItem('lumen-v3-p-earlier',JSON.stringify(data));
+   }
+  },legacy);
+  await p.reload();
+  await p.click('#tabInv');
+  assert.match(await p.textContent('#invList'),/Earlier turkey/);
+  await saveAndReload();
+  const saved=await readWorkspace();
+  assert.equal(saved.data.inventory[0].name,'Earlier turkey');
+  assert.equal(saved.data.menu[0].name,'Earlier recipe');
+  if(legacy)assert.ok(await p.evaluate(()=>localStorage.getItem('lumen-v3')));
+ }
 });

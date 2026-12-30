@@ -10,22 +10,22 @@ const InvoiceReview = require('../review-core.js');
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function setup({storageAvailable=true}={}) {
+function setup({storageAvailable=true,initialStorage=null}={}) {
   class Element {
     constructor(text = '', value = '') {
       this.textContent = text;
       this.value = value;
       this.children = [];
       this.style = {};
-      this.classList = { add() {}, remove() {}, toggle() {} };
+      const classes=new Set();this.classList={add:(...c)=>c.forEach(x=>classes.add(x)),remove:(...c)=>c.forEach(x=>classes.delete(x)),toggle(){},contains:c=>classes.has(c)};
     }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     get options() { return this.children; }
-    setAttribute() {}
+    setAttribute() {} focus() {}
   }
   const ids = new Map();
-  const storage = new Map();
+  const storage = initialStorage || new Map();
   const messages = [];
   const localStorage = {
     getItem: key => storage.get(key) ?? null,
@@ -39,7 +39,7 @@ function setup({storageAvailable=true}={}) {
   };
   const context = vm.createContext({
     document, window: {localStorage}, Option: Element, InvoiceCore, PriceHistory, ReportCore, InvoiceReview,
-    alert: message => messages.push(message), confirm: () => true
+    alert: message => messages.push(message), confirm: () => true, prompt: () => 'Synthetic workspace'
   });
   // Exercise the actual functions inside the prototype, without copying their logic.
   const marker = 'renderI();renderM()})();';
@@ -48,7 +48,9 @@ function setup({storageAvailable=true}={}) {
     globalThis.engine = {cost, compute, parsedCSV, csvRows, renderM,
       openDemo, setInventory(value){db.inventory=value}, setMenu(value){db.menu=value},
       getInventory(){return db.inventory}, setPending(value){pending=value},
-      getPending(){return pending}, resetImport, validateBackup};
+      getPending(){return pending}, resetImport, validateBackup, getMenu(){return db.menu},
+      editIngredient(id){editI(id?db.inventory.find(i=>i.id===id):null)}, deleteIngredient(id){deleteIngredient(id)},
+      editRecipe(id){editM(db.menu.find(m=>m.id===id))}, duplicateRecipe(id){duplicateRecipe(id)}, deleteRecipe(id){deleteRecipe(id)}, forgetCodes(id){forgetSupplierCodes(id)}, setField(id,value){$(id).value=value}, getDB(){return db}, getActive(){return active}};
     })();`), context);
   return { engine: context.engine, ids, messages, storage, localStorage };
 }
@@ -595,3 +597,259 @@ test('import approval refuses preview-only storage and an unsaved workspace inst
   assert.equal(engine.getPending().length,1);
  }
 });
+
+test('failed manual ingredient save or delete keeps stored and in-memory records unchanged; retry saves once',()=>{
+ const {engine,ids,messages,storage,localStorage}=setup();engine.openDemo();
+ const key='lumen-v3-'+storage.get('lumen-v3-active'),before=storage.get(key),saved=JSON.parse(before);
+ const original=JSON.stringify(engine.getInventory()),menu=saved.menu[0],prior=engine.compute(menu).each;
+ const realSet=localStorage.setItem;
+ const fail=()=>{localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');return realSet(k,v)}};
+ // Edit Turkey breast price.
+ engine.editIngredient('demo-turkey');
+ ids.get('iPrice').value='60';
+ fail();messages.length=0;ids.get('saveInv').onclick();
+ assert.match(messages.at(-1),/Could not save/);
+ assert.equal(storage.get(key),before);assert.equal(JSON.stringify(engine.getInventory()),original);
+ assert.equal(engine.compute(menu).each,prior);
+ assert.equal(ids.get('iPrice').value,'60');assert.equal(ids.get('invForm').classList.contains('hidden'),false);
+ localStorage.setItem=realSet;ids.get('saveInv').onclick();
+ let after=JSON.parse(storage.get(key));
+ assert.equal(after.inventory.find(i=>i.id==='demo-turkey').price,60);
+ assert.equal(after.inventory.find(i=>i.id==='demo-turkey').yield,80);
+ assert.equal(engine.getInventory().find(i=>i.id==='demo-turkey').price,60);
+ // Delete an ingredient.
+ const mid=storage.get(key),midInv=JSON.stringify(engine.getInventory());
+ fail();messages.length=0;engine.deleteIngredient('demo-cheese');
+ assert.match(messages.at(-1),/Could not save/);
+ assert.equal(storage.get(key),mid);assert.equal(JSON.stringify(engine.getInventory()),midInv);
+ localStorage.setItem=realSet;engine.deleteIngredient('demo-cheese');
+ after=JSON.parse(storage.get(key));
+ assert.equal(after.inventory.some(i=>i.id==='demo-cheese'),false);
+ assert.deepEqual(after.inventory,JSON.parse(JSON.stringify(engine.getInventory())));
+});
+test('failed manual recipe save, duplicate or delete keeps stored and in-memory menu unchanged; retry saves once',()=>{
+ const {engine,ids,messages,storage,localStorage}=setup();engine.openDemo();
+ const key='lumen-v3-'+storage.get('lumen-v3-active'),before=storage.get(key);
+ const realSet=localStorage.setItem;
+ const fail=()=>{localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');return realSet(k,v)}};
+ engine.editRecipe('demo-sandwich');
+ ids.get('mSell').value='11';
+ fail();messages.length=0;ids.get('saveMenu').onclick();
+ assert.match(messages.at(-1),/Could not save/);
+ assert.equal(storage.get(key),before);assert.equal(engine.getMenu()[0].sell,9.5);
+ assert.equal(ids.get('mSell').value,'11');assert.equal(ids.get('menuForm').classList.contains('hidden'),false);
+ localStorage.setItem=realSet;ids.get('saveMenu').onclick();
+ assert.equal(Number(JSON.parse(storage.get(key)).menu[0].sell),11);assert.equal(Number(engine.getMenu()[0].sell),11);
+ const mid=storage.get(key);
+ fail();messages.length=0;engine.duplicateRecipe('demo-sandwich');
+ assert.match(messages.at(-1),/Could not save/);
+ assert.equal(storage.get(key),mid);assert.equal(engine.getMenu().length,1);
+ localStorage.setItem=realSet;engine.duplicateRecipe('demo-sandwich');
+ assert.equal(engine.getMenu().length,2);assert.equal(JSON.parse(storage.get(key)).menu.length,2);
+ const mid2=storage.get(key);
+ fail();messages.length=0;engine.deleteRecipe('demo-sandwich');
+ assert.match(messages.at(-1),/Could not save/);
+ assert.equal(storage.get(key),mid2);assert.equal(engine.getMenu().length,2);
+ localStorage.setItem=realSet;engine.deleteRecipe('demo-sandwich');
+ assert.equal(engine.getMenu().length,1);assert.equal(JSON.parse(storage.get(key)).menu.length,1);
+});
+test('failed barcode link or supplier-code removal keeps stored records unchanged; preview-only storage still allows manual edits in memory',()=>{
+ const {engine,ids,messages,storage,localStorage}=setup();engine.openDemo();
+ const key='lumen-v3-'+storage.get('lumen-v3-active'),before=storage.get(key);
+ const realSet=localStorage.setItem;
+ localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');return realSet(k,v)};
+ engine.setField('barcodeInput','00123');engine.setField('barcodeIngredient','demo-roll');
+ messages.length=0;ids.get('linkBarcode').onclick();
+ assert.match(messages.at(-1),/Could not save/);
+ assert.doesNotMatch(ids.get('scanMessage').textContent,/linked and saved/);
+ assert.equal(storage.get(key),before);assert.equal(engine.getInventory().find(i=>i.id==='demo-roll').barcode,'');
+ assert.equal(ids.get('scanMessage').textContent,'Barcode not linked. Nothing was changed.');
+ assert.equal(ids.get('barcodeInput').value,'00123');assert.equal(ids.get('barcodeIngredient').value,'demo-roll');
+ localStorage.setItem=realSet;ids.get('linkBarcode').onclick();
+ assert.equal(JSON.parse(storage.get(key)).inventory.find(i=>i.id==='demo-roll').barcode,'00123');
+
+ assert.equal(engine.getInventory().find(i=>i.id==='demo-roll').barcode,'00123');
+ assert.equal(ids.get('scanMessage').textContent,'Barcode linked and saved for this workspace.');
+ const seeded=JSON.parse(storage.get(key));
+ seeded.inventory.find(i=>i.id==='demo-turkey').supplierRefs=[{supplier:'Synthetic Foods',sku:'TUR-001'}];
+ seeded.inventory.find(i=>i.id==='demo-cheese').supplierRefs=[{supplier:'Synthetic Foods',sku:'CHE-002'}];
+ storage.set(key,JSON.stringify(seeded));
+ const supplier=setup({initialStorage:storage});
+ const forget=()=>{
+   const row=supplier.ids.get('invList').children.find(row=>row.children[0]?.children[0]?.textContent==='Turkey breast');
+   return row?.children.flatMap(child=>child.children).find(child=>child.textContent==='Forget supplier codes');
+ };
+ const supplierBefore=JSON.stringify([...storage]),supplierMemory=JSON.stringify(supplier.engine.getDB());
+ const supplierOriginal=supplier.engine.getInventory().find(i=>i.id==='demo-turkey');
+ supplier.localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');storage.set(k,String(v));};
+ assert.ok(forget(),'Forget supplier codes button is rendered');
+ supplier.messages.length=0;forget().onclick();
+ assert.match(supplier.messages.at(-1),/Could not save the supplier code removal.*Nothing was changed/);
+ assert.equal(JSON.stringify([...storage]),supplierBefore);
+ assert.equal(JSON.stringify(supplier.engine.getDB()),supplierMemory);
+ assert.deepEqual(JSON.parse(JSON.stringify(supplierOriginal.supplierRefs)),[{supplier:'Synthetic Foods',sku:'TUR-001'}]);
+ assert.ok(forget(),'the supplier code control remains after failure');
+ supplier.localStorage.setItem=(k,v)=>storage.set(k,String(v));
+ forget().onclick();
+ const {supplierRefs:removed,...expectedTurkey}=seeded.inventory.find(i=>i.id==='demo-turkey');
+ const expected={...seeded,watchThreshold:PriceHistory.threshold(seeded.watchThreshold),inventory:seeded.inventory.map(i=>i.id==='demo-turkey'?expectedTurkey:i)};
+ assert.deepEqual(JSON.parse(storage.get(key)),expected);
+ assert.deepEqual(JSON.parse(JSON.stringify(supplier.engine.getDB())),expected);
+ assert.equal(forget(),undefined);
+ assert.deepEqual(JSON.parse(storage.get(key)).inventory.find(i=>i.id==='demo-cheese').supplierRefs,[{supplier:'Synthetic Foods',sku:'CHE-002'}]);
+ const preview=setup({storageAvailable:false});preview.engine.openDemo();
+ preview.engine.editIngredient(null);
+ preview.engine.setField('iName','Preview ham');preview.engine.setField('iPrice','5');preview.engine.setField('iQty','1');preview.engine.setField('iYield','100');preview.engine.setField('iUnit','lb');
+ preview.messages.length=0;preview.ids.get('saveInv').onclick();
+ assert.ok(!preview.messages.some(m=>/Could not save/.test(m)),preview.messages.join(' | '));
+ assert.equal(preview.engine.getInventory().filter(i=>i.name==='Preview ham').length,1);
+});
+
+const plain=value=>JSON.parse(JSON.stringify(value));
+function prepareNewIngredient(t,name='First synthetic ingredient'){
+ t.ids.get('newInv').onclick();
+ for(const [id,value] of Object.entries({iName:name,iPrice:'12',iQty:'2',iUnit:'lb',iYield:'100'}))t.engine.setField(id,value);
+}
+function prepareNewRecipe(t,name='First synthetic recipe'){
+ t.ids.get('newMenu').onclick();
+ for(const [id,value] of Object.entries({mName:name,mServings:'1',mExtra:'0',mTarget:'30',mSell:'8'}))t.engine.setField(id,value);
+}
+function addFirstManualEdits(t){
+ const id=t.engine.getActive(),key='lumen-v3-'+id;
+ const others=JSON.stringify([...t.storage].filter(([k])=>k!==key));
+ const before=plain(t.engine.getDB());
+ prepareNewIngredient(t);t.ids.get('saveInv').onclick();
+ assert.deepEqual(plain(t.messages),[]);
+ assert.equal(t.ids.get('invForm').classList.contains('hidden'),true);
+ let saved=JSON.parse(t.storage.get(key));
+ assert.equal(saved.inventory.length,before.inventory.length+1);
+ assert.equal(saved.inventory.at(-1).name,'First synthetic ingredient');
+ assert.equal(saved.inventory.at(-1).price,12);
+
+ prepareNewRecipe(t);t.ids.get('saveMenu').onclick();
+ assert.deepEqual(plain(t.messages),[]);
+ assert.equal(t.ids.get('menuForm').classList.contains('hidden'),true);
+ saved=JSON.parse(t.storage.get(key));
+ assert.equal(saved.menu.length,before.menu.length+1);
+ assert.equal(saved.menu.at(-1).name,'First synthetic recipe');
+ assert.deepEqual(plain(t.engine.getDB()),saved);
+ assert.equal(JSON.stringify([...t.storage].filter(([k])=>k!==key)),others);
+ const reloaded=setup({initialStorage:new Map(t.storage)});
+ assert.equal(reloaded.engine.getActive(),id);
+ assert.deepEqual(plain(reloaded.engine.getDB()),{...saved,watchThreshold:PriceHistory.threshold(saved.watchThreshold)});
+}
+
+test('failed creation of a new ingredient and a new recipe keeps forms for retry and saves each once',()=>{
+ const t=setup();
+ const key='lumen-v3-default';
+ const fail=()=>{t.localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');t.storage.set(k,String(v));}};
+ const restore=()=>{t.localStorage.setItem=(k,v)=>t.storage.set(k,String(v));};
+ const initial=JSON.stringify([...t.storage]);
+ prepareNewIngredient(t);fail();t.ids.get('saveInv').onclick();
+ assert.match(t.messages.at(-1),/Could not save this ingredient/);
+ assert.equal(JSON.stringify([...t.storage]),initial);
+ assert.equal(t.engine.getInventory().length,0);
+ assert.equal(t.ids.get('iName').value,'First synthetic ingredient');
+ assert.equal(t.ids.get('invForm').classList.contains('hidden'),false);
+ restore();t.ids.get('saveInv').onclick();
+ assert.equal(t.engine.getInventory().length,1);
+ assert.equal(JSON.parse(t.storage.get(key)).inventory.length,1);
+
+ const before=JSON.stringify([...t.storage]),memory=JSON.stringify(t.engine.getDB());
+ prepareNewRecipe(t);fail();t.messages.length=0;t.ids.get('saveMenu').onclick();
+ assert.match(t.messages.at(-1),/Could not save this menu item/);
+ assert.equal(JSON.stringify([...t.storage]),before);
+ assert.equal(JSON.stringify(t.engine.getDB()),memory);
+ assert.equal(t.ids.get('mName').value,'First synthetic recipe');
+ assert.equal(t.ids.get('menuForm').classList.contains('hidden'),false);
+ restore();t.ids.get('saveMenu').onclick();
+ assert.equal(t.engine.getMenu().length,1);
+ assert.equal(JSON.parse(t.storage.get(key)).menu.length,1);
+});
+
+test('brand-new user with empty storage saves first manual ingredient and recipe',()=>{
+ const t=setup();
+ assert.equal(t.engine.getActive(),'default');
+ assert.equal(t.storage.has('lumen-v3-default'),false);
+ assert.equal(t.engine.getInventory().length,0);
+ addFirstManualEdits(t);
+});
+
+test('newly created workspace saves first manual ingredient and recipe without changing other workspaces',()=>{
+ const t=setup();
+ prepareNewIngredient(t,'Default kitchen ingredient');t.ids.get('saveInv').onclick();
+ const original=t.storage.get('lumen-v3-default');
+ t.ids.get('newProfile').onclick();
+ assert.match(t.engine.getActive(),/^p-/);
+ assert.equal(t.engine.getInventory().length,0);
+ addFirstManualEdits(t);
+ assert.equal(t.storage.get('lumen-v3-default'),original);
+});
+
+test('demo workspace saves manual ingredients and recipes and retains earlier demo edits',()=>{
+ const t=setup();
+ t.ids.get('demoProfile').onclick();
+ assert.match(t.engine.getActive(),/^demo-/);
+ t.engine.editIngredient('demo-turkey');t.engine.setField('iPrice','55');t.ids.get('saveInv').onclick();
+ t.engine.editRecipe('demo-sandwich');t.engine.setField('mSell','10');t.ids.get('saveMenu').onclick();
+ assert.deepEqual(plain(t.messages),[]);
+ addFirstManualEdits(t);
+ assert.equal(t.engine.getInventory().find(i=>i.id==='demo-turkey').price,55);
+ assert.equal(Number(t.engine.getMenu().find(m=>m.id==='demo-sandwich').sell),10);
+ assert.equal(t.storage.has('lumen-v3-default'),false);
+});
+
+const legacyKitchen=()=>({
+ inventory:[
+  {id:'turkey',name:'Turkey',price:48,qty:10,unit:'lb',yield:80},
+  {id:'cheese',name:'Cheese',price:42,qty:10,unit:'lb',yield:100,barcode:'00999'},
+  {id:'ham',name:'Ham',price:30,qty:10,unit:'lb',yield:100,barcode:'00999'}
+ ],
+ menu:[{id:'old-sandwich',...recipe}]
+});
+const legacyCases=[
+ ['pre-workspace data under lumen-v3',()=>new Map([['lumen-v3',JSON.stringify(legacyKitchen())]]),'default'],
+ ['default workspace without an active-workspace key',()=>new Map([
+   ['lumen-v3-workspaces',JSON.stringify([{id:'default',name:'My Kitchen'}])],
+   ['lumen-v3-default',JSON.stringify(legacyKitchen())]
+ ]), 'default'],
+ ...['default','p-earlier','demo-earlier','restore-earlier'].map(id=>[
+   'earlier workspace '+id,()=>new Map([
+    ['lumen-v3-workspaces',JSON.stringify(id==='default'?[{id,name:'Earlier kitchen'}]:[{id:'default',name:'My Kitchen'},{id,name:'Earlier kitchen'}])],
+    ['lumen-v3-active',id],
+    ['lumen-v3-'+id,JSON.stringify(legacyKitchen())],
+    ...(id==='default'?[]:[['lumen-v3-default',JSON.stringify({inventory:[],menu:[]})]])
+   ]),id
+ ])
+];
+for(const [label,initial,id] of legacyCases){
+ test('manual edits still save in '+label,()=>{
+  const storage=initial(),t=setup({initialStorage:storage}),key='lumen-v3-'+id;
+  assert.equal(t.engine.getActive(),id);
+  assert.equal(t.engine.getInventory().length,3);
+  const others=JSON.stringify([...storage].filter(([k])=>k!==key));
+  const before=JSON.stringify([...storage]),memory=JSON.stringify(t.engine.getDB());
+  t.engine.editIngredient('turkey');t.engine.setField('iPrice','52');
+  const realSet=t.localStorage.setItem;
+  t.localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');return realSet(k,v);};
+  t.ids.get('saveInv').onclick();
+  assert.match(t.messages.at(-1),/Could not save this ingredient/);
+  assert.equal(JSON.stringify([...storage]),before);assert.equal(JSON.stringify(t.engine.getDB()),memory);
+  assert.equal(t.ids.get('iPrice').value,'52');
+  t.localStorage.setItem=realSet;t.messages.length=0;t.ids.get('saveInv').onclick();
+  assert.deepEqual(plain(t.messages),[]);
+  let saved=JSON.parse(storage.get(key));
+  assert.deepEqual(saved.inventory[0].priceHistory.map(h=>[h.source,h.price]),[['baseline',48],['manual',52]]);
+  assert.deepEqual(saved.inventory.slice(1),legacyKitchen().inventory.slice(1));
+  assert.deepEqual(saved.menu,legacyKitchen().menu);
+
+  t.engine.editIngredient('cheese');t.engine.setField('iName','Cheddar');t.ids.get('saveInv').onclick();
+  t.engine.editRecipe('old-sandwich');t.engine.setField('mSell','7');t.ids.get('saveMenu').onclick();
+  assert.deepEqual(plain(t.messages),[]);
+  saved=JSON.parse(storage.get(key));
+  assert.equal(saved.inventory[1].name,'Cheddar');assert.equal(saved.inventory[1].barcode,'00999');
+  assert.equal(Number(saved.menu[0].sell),7);
+  assert.equal(JSON.stringify([...storage].filter(([k])=>k!==key)),others);
+  addFirstManualEdits(t);
+ });
+}
