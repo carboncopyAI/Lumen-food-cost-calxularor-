@@ -787,3 +787,58 @@ test('invalid mixed selection and unreadable HEIC give useful local fallback wit
  assert.equal(await photo.inputValue(),'');
  assert.equal(await p.isDisabled('#extractInvoice'),true);
 });
+
+test('dedicated camera chooser captures multiple invoice pages in order and keeps inventory unchanged',{timeout:150000},async t=>{
+ const p=await setup(t);await p.click('#demoProfile');await p.click('#tabImport');
+ const camera=p.locator('#invoiceCamera');
+ assert.equal(await camera.getAttribute('accept'),'image/*');
+ assert.equal(await camera.getAttribute('capture'),'environment');
+ assert.equal(await camera.getAttribute('multiple'),null);
+ async function capture(lines){
+  const jpeg=Buffer.from(await p.evaluate(lines=>{
+   const canvas=document.createElement('canvas');canvas.width=1300;canvas.height=400;
+   const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,1300,400);c.fillStyle='black';c.font='bold 44px Arial, sans-serif';
+   lines.forEach((line,i)=>c.fillText(line,45,85+i*90));
+   return canvas.toDataURL('image/jpeg',0.96).split(',')[1];
+  },lines),'base64');
+  const [chooser]=await Promise.all([p.waitForEvent('filechooser'),camera.click()]);
+  assert.equal(chooser.isMultiple(),false);
+  // Simulate iOS using the same default filename on repeated captures.
+  await chooser.setFiles({name:'image.jpg',mimeType:'image/jpeg',buffer:jpeg});
+ }
+ const before=await p.evaluate(()=>localStorage.getItem('lumen-v3-'+localStorage.getItem('lumen-v3-active')));
+ await capture(['SYNTHETIC INVOICE','Turkey breast 10 pounds 48.00']);
+ assert.match(await p.textContent('#invoiceSelection'),/1 file\(s\) ready/);
+ await capture(['Cheddar cheese 10 pounds 42.00','SUBTOTAL 90.00']);
+ assert.match(await p.textContent('#invoiceSelection'),/2 file\(s\) ready: 1\. image\.jpg · 2\. image\.jpg/);
+ assert.equal(await camera.inputValue(),'');
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
+ assert.match(await p.textContent('#photoStatus'),/2 page\(s\) · 2 suggestions/);
+ assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$90\.00 matches/);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(),0);
+ assert.equal(await p.evaluate(()=>localStorage.getItem('lumen-v3-'+localStorage.getItem('lumen-v3-active'))),before);
+ await p.click('#clearInvoice');
+ assert.match(await p.textContent('#invoiceSelection'),/No invoice selected/);
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
+});
+test('camera selection validates batches, retains valid photos on rejected capture and clears across workspaces',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ const camera=p.locator('#invoiceCamera'),gallery=p.locator('#invoicePhoto');
+ const jpeg={name:'captured.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')};
+ await gallery.setInputFiles({name:'existing.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')});
+ for(let i=0;i<4;i++)await camera.setInputFiles(jpeg);
+ assert.match(await p.textContent('#invoiceSelection'),/5 file\(s\) ready/);
+ await camera.setInputFiles(jpeg);
+ assert.match(await p.textContent('#photoStatus'),/up to 5 photos.*Previous selection kept/);
+ assert.match(await p.textContent('#invoiceSelection'),/5 file\(s\) ready/);
+ await gallery.setInputFiles({name:'invoice.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
+ assert.match(await p.textContent('#invoiceSelection'),/1 file\(s\) ready: 1\. invoice.pdf/);
+ await camera.setInputFiles(jpeg);
+ assert.match(await p.textContent('#photoStatus'),/one PDF by itself.*Previous selection kept/);
+ assert.equal(await p.isDisabled('#extractInvoice'),false);
+ p.once('dialog',d=>d.accept('Other kitchen'));
+ await p.click('#newProfile');await p.click('#tabImport');
+ assert.match(await p.textContent('#invoiceSelection'),/No invoice selected/);
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
+});
