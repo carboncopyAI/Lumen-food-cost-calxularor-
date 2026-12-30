@@ -8,6 +8,13 @@
 - Add synthetic CSV regression and browser coverage.
 - Allow invoice and CSV price updates that keep an unchanged barcode already shared by legacy duplicate records; newly assigned duplicate barcodes are still blocked.
 
+## Unreleased — legacy duplicate-barcode backup recovery
+
+- Restore legacy backups whose ingredients share a barcode into the separate workspace, keeping every ingredient, ID and recipe reference, and warn about shared barcodes in the confirmation.
+- Report ambiguous barcode lookups without selecting an ingredient. CSV rows carrying a shared barcode use the supplier CSV integrity matching, which requires an explicit match choice.
+- Continue rejecting invalid barcode values and other malformed backup data.
+- Keep the supplier CSV integrity rules when combined with backup recovery, and add a combined browser regression for restored duplicate barcodes.
+
 ## 0.8.1 — invoice-to-menu integrity
 
 - Show draft and selected line totals and compare against a single explicit merchandise subtotal; flag missing or ambiguous subtotal and unmatched/limited extraction.

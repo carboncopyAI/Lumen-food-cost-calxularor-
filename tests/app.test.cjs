@@ -446,3 +446,110 @@ test('invoice price update still applies when legacy inventory already shares a 
  const saved=await p.evaluate(()=>JSON.parse(localStorage.getItem('lumen-v3-default')).inventory.map(i=>[i.name,i.price,i.barcode]));
  assert.deepEqual(saved,[['Turkey',60,'555'],['Ham',50,'555']]);
 });
+test('backup restore never overwrites the current kitchen; invalid and cancelled imports leave it intact',async t=>{
+ const p=await setup(t);await ingredient(p,'Original turkey');
+ const original=await p.locator('#profile').inputValue();
+ const originalBytes=await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original);
+ const payload={version:3,workspace:'Demo restore',inventory:[{id:'new',name:'Restored cheese',price:42,qty:10,unit:'lb',yield:100}],menu:[]};
+ const upload=async value=>p.locator('#file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(value))});
+ const dialogs=[];
+ const handle=async d=>{dialogs.push(d.message());if(d.type()==='confirm'&&dialogs.length===2)await d.dismiss();else await d.accept()};
+ p.on('dialog',handle);
+ await upload({...payload,inventory:[{...payload.inventory[0],name:12}]});
+ await p.waitForFunction(()=>document.querySelector('#file').value==='');
+ assert.match(dialogs[0],/Cannot import/);
+ await upload(payload);
+ await p.waitForFunction(()=>document.querySelector('#file').value==='');
+ assert.match(dialogs[1],/NEW workspace/);
+ assert.equal(await p.locator('#profile').inputValue(),original);
+ await upload(payload);
+ await p.waitForFunction(()=>document.querySelector('#invList').textContent.includes('Restored cheese')&&document.querySelector('#file').value==='');
+ p.off('dialog',handle);
+ assert.notEqual(await p.locator('#profile').inputValue(),original);
+ assert.equal(await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original),originalBytes);
+ await p.reload();
+ assert.match(await p.textContent('#invList'),/Restored cheese/);
+ await p.selectOption('#profile',original);
+ assert.match(await p.textContent('#invList'),/Original turkey/);
+});
+
+test('legacy backup with duplicate barcodes restores into a new workspace with a warning and ambiguous lookup blocked',async t=>{
+ const p=await setup(t);await ingredient(p,'Original turkey');
+ const original=await p.locator('#profile').inputValue();
+ const originalBytes=await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original);
+ const legacy={version:3,workspace:'Legacy kitchen',inventory:[
+  {id:'turkey',name:'Turkey',price:48,qty:10,unit:'lb',yield:80,barcode:'555'},
+  {id:'ham',name:'Ham',price:50,qty:10,unit:'lb',yield:80,barcode:'555'},
+  {id:'cheese',name:'Cheese',price:42,qty:10,unit:'lb',yield:100,barcode:'002'}
+ ],menu:[{id:'recipe1',name:'Sandwich',servings:1,extra:0,target:30,sell:6,lines:[{ingredient:'ham',quantity:4,unit:'oz'}]}]};
+ const dialogs=[];const accept=d=>{dialogs.push(d.message());return d.accept()};
+ p.on('dialog',accept);
+ await p.locator('#file').setInputFiles({name:'legacy-backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(legacy))});
+ await p.waitForFunction(()=>document.querySelector('#file').value==='');
+ assert.ok(!dialogs.some(m=>/Cannot import/.test(m)),dialogs.join(' | '));
+ assert.match(dialogs[0],/NEW workspace/);
+ assert.match(dialogs[0],/1 barcode is shared by more than one ingredient/);
+ await p.waitForFunction(()=>document.querySelector('#invList').textContent.includes('Ham'));
+ const restored=await p.evaluate(()=>{const id=document.querySelector('#profile').value;return {id,data:JSON.parse(localStorage.getItem('lumen-v3-'+id))}});
+ assert.notEqual(restored.id,original);
+ assert.deepEqual(restored.data.inventory.map(i=>[i.id,i.barcode]),[['turkey','555'],['ham','555'],['cheese','002']]);
+ assert.equal(restored.data.menu[0].lines[0].ingredient,'ham');
+ assert.equal(await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original),originalBytes);
+ await p.click('#tabImport');
+ await p.fill('#barcodeInput','555');await p.click('#lookupBarcode');
+ assert.match(await p.textContent('#scanMessage'),/shared by 2 ingredients/);
+ assert.doesNotMatch(await p.textContent('#scanMessage'),/Found/);
+ assert.equal(await p.locator('#barcodeIngredient').inputValue(),'');
+ await p.fill('#barcodeInput','002');await p.click('#lookupBarcode');
+ assert.match(await p.textContent('#scanMessage'),/Found Cheese/);
+ p.off('dialog',accept);
+});
+
+test('combined recovery: restored duplicate barcodes block new assignments, allow unchanged-code updates and keep linked costs and the original workspace',async t=>{
+ const p=await setup(t);await ingredient(p,'Original turkey');
+ const original=await p.locator('#profile').inputValue();
+ const originalBytes=await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original);
+ const legacy={version:3,workspace:'Legacy kitchen',inventory:[
+  {id:'turkey',name:'Turkey',price:48,qty:10,unit:'lb',yield:80,barcode:'555'},
+  {id:'ham',name:'Ham',price:50,qty:10,unit:'lb',yield:80,barcode:'555'},
+  {id:'cheese',name:'Cheese',price:42,qty:10,unit:'lb',yield:100,barcode:'002'}
+ ],menu:[{id:'recipe1',name:'Turkey plate',servings:1,extra:0,target:30,sell:6,lines:[{ingredient:'turkey',quantity:4,unit:'oz'}]}]};
+ const dialogs=[];const accept=d=>{dialogs.push(d.message());return d.accept()};
+ p.on('dialog',accept);
+ // Restore the legacy duplicate-barcode backup into a separate workspace.
+ await p.locator('#file').setInputFiles({name:'legacy-backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(legacy))});
+ await p.waitForFunction(()=>document.querySelector('#invList').textContent.includes('Ham')&&document.querySelector('#file').value==='');
+ assert.match(dialogs[0],/1 barcode is shared by more than one ingredient/);
+ const restoredId=await p.locator('#profile').inputValue();
+ assert.notEqual(restoredId,original);
+ const restoredInventory=()=>p.evaluate(id=>JSON.parse(localStorage.getItem('lumen-v3-'+id)).inventory.map(i=>[i.id,i.name,i.price,i.barcode]),restoredId);
+ await p.click('#tabMenu');
+ assert.match(await p.textContent('#menuList'),/Turkey plate.*\$1\.50/s);
+ // A CSV row carrying the shared barcode needs an explicit choice; creating a new ingredient with it is blocked.
+ await p.click('#tabImport');
+ await loadCsv(p,'name,price,quantity,unit,barcode\nSupplier item,12,1,lb,555');
+ assert.match(await p.textContent('#pendingRows'),/CHOOSE MATCH/);
+ await p.selectOption('#pendingMatch-0',{label:'Create new ingredient'});
+ dialogs.length=0;
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#approvalSummary').textContent.includes('Resolve'));
+ assert.ok(dialogs.some(m=>/Barcode already belongs/.test(m)),dialogs.join(' | '));
+ assert.deepEqual(await restoredInventory(),[['turkey','Turkey',48,'555'],['ham','Ham',50,'555'],['cheese','Cheese',42,'002']]);
+ // A verified update that keeps the unchanged shared barcode applies and recalculates the linked recipe.
+ await p.fill('#extractedText','Turkey 10 lb 60.00');
+ await p.click('#suggestInvoice');
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ dialogs.length=0;
+ await p.click('#stageInvoice');
+ assert.ok(dialogs.some(m=>/Replace pending inventory review/.test(m)),dialogs.join(' | '));
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#pendingRows').children.length===0);
+ p.off('dialog',accept);
+ assert.deepEqual(await restoredInventory(),[['turkey','Turkey',60,'555'],['ham','Ham',50,'555'],['cheese','Cheese',42,'002']]);
+ await p.click('#tabMenu');
+ assert.match(await p.textContent('#menuList'),/Turkey plate.*\$1\.88/s);
+ // The original workspace is untouched.
+ assert.equal(await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original),originalBytes);
+ await p.selectOption('#profile',original);
+ assert.match(await p.textContent('#invList'),/Original turkey/);
+});
