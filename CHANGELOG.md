@@ -4,6 +4,7 @@
 
 - Write manual ingredient and menu saves, ingredient and menu deletions, menu duplication, supplier-code removal and barcode links to persistent storage before changing in-memory records.
 - If the write fails, keep saved and displayed records unchanged, keep unsaved form entries for retry, and report the failure.
+- Add regression coverage for every converted manual write, first saves in new and demo workspaces, and workspaces saved by earlier versions.
 - Keep the session-only fallback for embedded previews where browser storage is unavailable from the start.
 
 ## Unreleased — durable invoice approval
