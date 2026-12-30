@@ -65,8 +65,14 @@ Export backup saves the active workspace's ingredient records, recipes, price
 history, supplier mappings and price-watch threshold in a local JSON file. Keep
 this file private; it is not encrypted. Import backup validates compatible
 version 1–3 or unversioned records (8 MiB maximum) before showing a summary.
-Unknown future versions, malformed purchase terms, duplicate IDs, ambiguous
-barcode/supplier mappings and malformed recipe lines are rejected.
+Unknown future versions, malformed purchase terms, invalid barcodes, duplicate IDs,
+ambiguous supplier mappings and malformed recipe lines are rejected.
+
+Older exports can contain two ingredients that share one barcode. These backups are
+restored rather than rejected: every ingredient, ID and recipe reference is kept in
+the new workspace, and the confirmation warns how many barcodes are shared. While a
+barcode is shared, barcode lookup reports the ambiguity without selecting an
+ingredient, and a CSV row carrying that barcode requires an explicit match choice.
 
 Confirming the import creates a **new named workspace**, never replaces the
 current kitchen, and switches to the restored copy. Cancel leaves the current

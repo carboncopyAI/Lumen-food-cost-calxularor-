@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — legacy duplicate-barcode backup recovery
+
+- Restore legacy backups whose ingredients share a barcode into the separate workspace, keeping every ingredient, ID and recipe reference, and warn about shared barcodes in the confirmation.
+- Report ambiguous barcode lookups without selecting an ingredient, and require an explicit CSV match when a row carries a shared barcode.
+- Continue rejecting invalid barcode values and other malformed backup data.
+
 ## 0.8.1 — invoice-to-menu integrity
 
 - Show draft and selected line totals and compare against a single explicit merchandise subtotal; flag missing or ambiguous subtotal and unmatched/limited extraction.
