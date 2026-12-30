@@ -142,6 +142,15 @@ The same validator and purchase-term projection drive the actual update.
 Conflicting matches, duplicate new names, invalid purchase terms, and duplicate
 supplier SKU assignments block approval. Existing ingredient identity and
 unedited usable yield remain intact. No selling price is changed automatically.
+The final invoice/CSV approval also requires persistent browser storage and a
+saved workspace. The whole proposed inventory is written before inventory,
+price history or linked recipe totals are changed in memory. If the write
+fails (for example, insufficient browser storage), no update is applied and
+reviewed rows remain in the open app for retry. Export your current kitchen
+backup before freeing storage or reopening in another browser; pending review
+rows are temporary and will not survive a reload. This guard applies to
+invoice/CSV approval, not every manual editor action; embedded preview mode
+may still be temporary.
 Inventory here means saved purchasing terms and costs, not physical stock on
 hand, sales or POS data.
 

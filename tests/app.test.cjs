@@ -553,3 +553,45 @@ test('combined recovery: restored duplicate barcodes block new assignments, allo
  await p.selectOption('#profile',original);
  assert.match(await p.textContent('#invList'),/Original turkey/);
 });
+
+test('CSV approval keeps reviewed rows and original kitchen when persistent storage fails, then safely retries',async t=>{
+ const p=await setup(t);
+ await p.click('#demoProfile');
+ const workspace=await p.locator('#profile').inputValue(),key='lumen-v3-'+workspace;
+ const before=await p.evaluate(k=>localStorage.getItem(k),key);
+ const original=JSON.parse(before);
+ await p.click('#tabImport');
+ await loadCsv(p,'name,price,quantity,unit\nTurkey breast,60,10,lb\nNew ingredient,12,2,lb');
+ // Inject a controlled, one-key storage failure after the review is staged.
+ await p.evaluate(k=>{
+  const set=Storage.prototype.setItem;
+  window.__lumenRestoreSetItem=()=>{Storage.prototype.setItem=set};
+  Storage.prototype.setItem=function(name,value){
+   if(name===k)throw new DOMException('Synthetic quota failure','QuotaExceededError');
+   return set.call(this,name,value);
+  };
+ },key);
+ const dialogs=[],accept=d=>{dialogs.push(d.message());return d.accept()};
+ p.on('dialog',accept);
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#importStatus').textContent.includes('Could not save'));
+ assert.equal(await p.locator('#pendingRows .list').count(),2);
+ assert.ok(dialogs.some(m=>/Could not save inventory updates/.test(m)),dialogs.join(' | '));
+ assert.ok(!dialogs.some(m=>/^Inventory updated/.test(m)));
+ assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),before);
+ await p.click('#tabMenu');
+ assert.match(await p.textContent('#menuList'),/Turkey cheddar sandwich.*\$3\.03/s);
+ await p.click('#tabImport');
+ assert.equal(await p.locator('#pendingRows .list').count(),2);
+ await p.evaluate(()=>window.__lumenRestoreSetItem());
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#pendingRows').children.length===0);
+ p.off('dialog',accept);
+ await p.reload();
+ const after=JSON.parse(await p.evaluate(k=>localStorage.getItem(k),key));
+ assert.equal(after.inventory.find(i=>i.id==='demo-turkey').price,60);
+ assert.equal(after.inventory.find(i=>i.id==='demo-turkey').yield,80);
+ assert.equal(after.inventory.filter(i=>i.name==='New ingredient').length,1);
+ assert.deepEqual(after.menu,original.menu);
+ assert.equal(after.inventory.find(i=>i.id==='demo-turkey').priceHistory.length,original.inventory.find(i=>i.id==='demo-turkey').priceHistory.length+1);
+});

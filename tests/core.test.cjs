@@ -10,7 +10,7 @@ const InvoiceReview = require('../review-core.js');
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function setup() {
+function setup({storageAvailable=true}={}) {
   class Element {
     constructor(text = '', value = '') {
       this.textContent = text;
@@ -29,7 +29,7 @@ function setup() {
   const messages = [];
   const localStorage = {
     getItem: key => storage.get(key) ?? null,
-    setItem: (key, value) => storage.set(key, String(value)),
+    setItem: (key, value) => {if(!storageAvailable)throw Error("Browser storage blocked");storage.set(key, String(value));},
     removeItem: key => storage.delete(key)
   };
   const document = {
@@ -50,7 +50,7 @@ function setup() {
       getInventory(){return db.inventory}, setPending(value){pending=value},
       getPending(){return pending}, resetImport, validateBackup};
     })();`), context);
-  return { engine: context.engine, ids, messages };
+  return { engine: context.engine, ids, messages, storage, localStorage };
 }
 const ingredient = {id:'turkey', name:'Turkey', price:48, qty:10, unit:'lb', yield:80};
 const recipe = {name:'Sandwich', servings:1, extra:0, target:30, sell:6,
@@ -539,4 +539,59 @@ test('legacy backups with duplicate barcodes restore every ingredient, ID and re
  engine.setPending(rows);messages.length=0;ids.get('applyUpdates').onclick();
  assert.match(messages.at(-1),/Choose an inventory match/);
  assert.equal(engine.getInventory()[0].price,48);assert.equal(engine.getInventory()[1].price,50);
+});
+
+test('failed CSV storage write leaves all ingredient terms, history, menu costs and reviewed rows intact; retry saves once',()=>{
+ const {engine,ids,messages,storage,localStorage}=setup();engine.openDemo();
+ const key='lumen-v3-'+storage.get('lumen-v3-active'),before=storage.get(key),saved=JSON.parse(before),menu=saved.menu[0];
+ const original=JSON.stringify(engine.getInventory()),prior=engine.compute(menu).each;
+ const rows=engine.parsedCSV('name,price,quantity,unit\nTurkey breast,60,10,lb\nNew ingredient,12,2,lb');
+ engine.setPending(rows);
+ const realSet=localStorage.setItem;
+ localStorage.setItem=(k,v)=>{if(k===key)throw Error('simulated quota exceeded');return realSet(k,v)};
+ ids.get('applyUpdates').onclick();
+ assert.match(messages.at(-1),/Could not save inventory updates/);
+ assert.match(ids.get('importStatus').textContent,/reviewed lines are still here/);
+ assert.equal(storage.get(key),before);assert.equal(JSON.stringify(engine.getInventory()),original);
+ assert.equal(engine.compute(menu).each,prior);assert.equal(engine.getPending().length,2);
+ localStorage.setItem=realSet;ids.get('applyUpdates').onclick();
+ assert.match(messages.at(-1),/Inventory updated/);assert.equal(engine.getPending().length,0);
+ const after=JSON.parse(storage.get(key)),turkey=after.inventory.find(i=>i.id==='demo-turkey');
+ assert.equal(turkey.price,60);assert.equal(turkey.yield,80);
+ assert.equal(turkey.priceHistory.length,saved.inventory.find(i=>i.id==='demo-turkey').priceHistory.length+1);
+ assert.equal(after.inventory.filter(i=>i.name==='New ingredient').length,1);
+ assert.deepEqual(after.menu,saved.menu);assert.equal(engine.compute(menu).each,prior+0.375);
+});
+test('failed invoice storage write does not save supplier code or price history; successful retry retains recipe identity and selling price',()=>{
+ const {engine,ids,messages,storage,localStorage}=setup();engine.openDemo();
+ const key='lumen-v3-'+storage.get('lumen-v3-active'),before=storage.get(key),saved=JSON.parse(before);
+ const row={id:'p1',name:'Supplier turkey',price:60,qty:10,unit:'lb',yield:100,yieldEdited:false,barcode:'',invoice:true,supplier:'Synthetic Supplier',sku:'TRK-1',unresolved:false,remember:true,existingId:'demo-turkey',approved:true};
+ engine.setPending([row]);
+ const realSet=localStorage.setItem;localStorage.setItem=(k,v)=>{if(k===key)throw Error('storage blocked');return realSet(k,v)};
+ ids.get('applyUpdates').onclick();
+ assert.match(messages.at(-1),/Could not save inventory updates/);
+ assert.equal(storage.get(key),before);
+ assert.equal(JSON.stringify(engine.getInventory()),JSON.stringify(saved.inventory));
+ assert.equal(engine.getPending().length,1);
+ localStorage.setItem=realSet;ids.get('applyUpdates').onclick();
+ const after=JSON.parse(storage.get(key)),turkey=after.inventory.find(i=>i.id==='demo-turkey');
+ assert.equal(turkey.name,'Turkey breast');assert.equal(turkey.yield,80);assert.equal(turkey.price,60);
+ assert.deepEqual(turkey.supplierRefs,[{supplier:'Synthetic Supplier',sku:'TRK-1'}]);
+ assert.equal(turkey.priceHistory.at(-1).source,'invoice');
+ assert.equal(turkey.priceHistory.length,saved.inventory.find(i=>i.id==='demo-turkey').priceHistory.length+1);
+ assert.deepEqual(after.menu,saved.menu);assert.equal(engine.getPending().length,0);
+});
+test('import approval refuses preview-only storage and an unsaved workspace instead of reporting success',()=>{
+ for(const available of [false,true]){
+  const {engine,ids,messages,storage}=setup({storageAvailable:available});
+  engine.setInventory([{...ingredient}]);engine.setMenu([recipe]);
+  if(available)storage.set('lumen-v3-workspaces','[]');
+  const before=JSON.stringify([...storage]);
+  engine.setPending(engine.parsedCSV('name,price,quantity,unit\nTurkey,60,10,lb'));
+  ids.get('applyUpdates').onclick();
+  assert.match(messages.at(-1),/Could not save inventory updates/);
+  assert.equal(JSON.stringify([...storage]),before);
+  assert.equal(engine.getInventory()[0].price,48);assert.equal(engine.compute(recipe).each,1.5);
+  assert.equal(engine.getPending().length,1);
+ }
 });

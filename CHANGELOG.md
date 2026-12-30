@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — durable invoice approval
+
+- Persist the complete proposed inventory before applying approved invoice/CSV updates or clearing the review.
+- If storage is full, unavailable or the workspace was not saved, leave current records and pending lines untouched and report the failure.
+- Add quota-failure, preview-only and retry regression coverage.
+
 ## Unreleased — supplier CSV integrity
 
 - Strict CSV quoting, unique headers, record-width and decimal validation.
