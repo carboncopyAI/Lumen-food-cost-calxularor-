@@ -5,7 +5,23 @@
  if(node)module.exports=api;else root.InvoiceReview=api;
 })(typeof globalThis==='object'?globalThis:this,function(Invoice,History,Reports){
  const normName=value=>String(value||'').trim().toLowerCase().replace(/\s+/g,' ');
- function selectedYield(row,old){return row.invoice&&old&&!row.yieldEdited?old.yield:row.yield;}
+ function selectedYield(row,old){return (row.invoice||row.csv)&&old&&!row.yieldEdited?old.yield:row.yield;}
+ // Never resolve name/barcode ambiguity by inventory order. An incoming new
+ // barcode may be linked to a verified match, but replacement of a saved code
+ // requires an explicit choice in the review.
+ function matchCSV(row,inventory){
+  const names=inventory.filter(i=>normName(i.name)===normName(row.name)&&normName(row.name));
+  const codes=inventory.filter(i=>row.barcode&&i.barcode===row.barcode);
+  const unresolved=reason=>({id:'',unresolved:true,reason});
+  if(names.length>1||codes.length>1||(names.length&&codes.length&&names[0].id!==codes[0].id))
+   return unresolved('Conflicting or duplicate name/barcode match. Verify and choose manually.');
+  const old=codes[0]||names[0];
+  if(!old)return {id:'',unresolved:false,reason:'No saved match; create new or choose manually.'};
+  if(!Invoice.compatible(old.unit,row.unit))return unresolved('Match has incompatible units. Verify and choose manually.');
+  if(row.barcode&&old.barcode&&row.barcode!==old.barcode)
+   return unresolved('Incoming barcode differs from the saved barcode. Verify and choose manually.');
+  return {id:old.id,unresolved:false,reason:codes.length?'Exact saved barcode match':'Exact ingredient name match'};
+ }
  // Deliberately recognize only explicit merchandise subtotal labels, not total
  // due, taxes, fees, discounts or invoice numbers. Multiple matches are ambiguous.
  function subtotal(text){
@@ -30,13 +46,17 @@
  // Validate once for both preliminary projections and final inventory approval.
  // Nothing here mutates the saved inventory, supplier refs, or price history.
  function prepare(rows,inventory,menu){
-  const accepted=rows.filter(x=>x.approved),usedIds=new Set(),usedCodes=new Set(),newNames=new Set();
+  const accepted=rows.filter(x=>x.approved),usedIds=new Set(),usedCodes=new Set(),newNames=new Set(),usedBarcodes=new Set();
   const changes=[];
   const fail=message=>({ok:false,error:message,changes:[],impacts:[]});
   if(!accepted.length)return fail('Select at least one line to review.');
   let selectedTotal=0;
   for(const x of accepted){
    if(x.unresolved)return fail('Choose an inventory match or explicitly create a new ingredient for every selected line.');
+   if(x.csv&&!x.manualMatch){
+    const match=matchCSV(x,inventory);
+    if(match.unresolved||match.id!==x.existingId)return fail('CSV inventory match changed. Review the import again or choose a match explicitly.');
+   }
    const matches=x.existingId?inventory.filter(i=>i.id===x.existingId):[];
    const old=matches.length===1?matches[0]:null;
    if(x.existingId){
@@ -49,8 +69,13 @@
     if(!key||newNames.has(key)||inventory.some(i=>normName(i.name)===key))return fail('Duplicate new ingredient name. Match the existing ingredient, select one line, or use distinct names.');
     newNames.add(key);
    }
-   const next={...old,id:old?.id||'',name:x.invoice&&old?old.name:x.name,price:x.price,qty:x.qty,unit:x.unit,yield:selectedYield(x,old),barcode:x.barcode||old?.barcode||''};
+   const next={...old,id:old?.id||'',name:old?old.name:x.name,price:x.price,qty:x.qty,unit:x.unit,yield:selectedYield(x,old),barcode:x.barcode||old?.barcode||''};
    if(!History.snapshot(next)||(x.invoice&&!Invoice.valid(next)))return fail('Invalid invoice or CSV quantity, price, unit or yield.');
+   if(next.barcode){
+    if(usedBarcodes.has(next.barcode)||inventory.some(i=>i.id!==x.existingId&&i.barcode===next.barcode))
+     return fail('Barcode already belongs to another ingredient or appears twice in selected lines. Verify the CSV or select only one line.');
+    usedBarcodes.add(next.barcode);
+   }
    if(x.remember){
     const key=JSON.stringify([Invoice.supplierKey(x.supplier),Invoice.skuKey(x.sku)]);
     if(!x.supplier||!Invoice.validSku(x.sku)||usedCodes.has(key)||inventory.some(i=>i.id!==x.existingId&&Invoice.hasRef(i,x.supplier,x.sku)))return fail('Supplier SKU already exists on a different ingredient or appears twice. Review or forget the old code first.');
@@ -69,5 +94,5 @@
   });
   return {ok:true,changes,impacts,selectedTotal,updated:changes.filter(c=>c.old).length,added:changes.filter(c=>!c.old).length};
  }
- return {subtotal,totals,selectedYield,prepare};
+ return {subtotal,totals,selectedYield,matchCSV,prepare};
 });

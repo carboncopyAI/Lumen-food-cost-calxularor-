@@ -93,6 +93,30 @@ test('CSV review never applies without approval and duplicate matches are reject
   await p.click('#tabInv');
   assert.match(await p.textContent('#invList'),/\$60\.00 for 10 lb/);
 });
+test('CSV name/barcode conflicts require manual resolution and blank yields retain kitchen costs', async t=>{
+ const p=await setup(t);
+ await ingredient(p,'Turkey');
+ await ingredient(p,'Cheese','42','10','90');
+ await p.click('#tabImport');
+ await p.fill('#barcodeInput','0002');
+ await p.locator('#barcodeIngredient').selectOption({label:'Cheese'});
+ await p.click('#linkBarcode');
+ await loadCsv(p,'name,price,quantity,unit,barcode\nTurkey,60,10,lb,0002');
+ assert.match(await p.textContent('#pendingRows'),/Conflicting or duplicate name\/barcode match/);
+ assert.match(await p.textContent('#approvalSummary'),/Resolve before approval/);
+ await p.selectOption('#pendingMatch-0',{label:'Match: Turkey'});
+ assert.match(await p.textContent('#approvalSummary'),/Barcode already belongs/);
+ await p.selectOption('#pendingMatch-0',{label:'Match: Cheese'});
+ assert.match(await p.textContent('#pendingRows'),/90% usable/);
+ assert.match(await p.textContent('#approvalSummary'),/1 ingredient update/);
+ const accept=d=>d.accept();p.on('dialog',accept);
+ await p.click('#applyUpdates');
+ await p.waitForFunction(()=>document.querySelector('#pendingRows').children.length===0);
+ p.off('dialog',accept);
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'),/Cheese.*\$60\.00 for 10 lb · 90% usable/s);
+ assert.match(await p.textContent('#invList'),/Turkey.*\$48\.00 for 10 lb · 80% usable/s);
+});
 test('pending imports are cleared on workspace changes', async t => {
   const p = await setup(t);
   await ingredient(p);

@@ -115,6 +115,73 @@ test('CSV rejects malformed rows and prototype-property unit keys', () => {
     'name,price,quantity\nTurkey,12,1'
   ]) assert.throws(()=>engine.parsedCSV(data));
 });
+test('strict CSV accepts BOM, escaped quotes, embedded newlines, and reorders columns',()=>{
+ const {engine}=setup();
+ const r=engine.parsedCSV('\uFEFFbarcode,unit,quantity,price,name,yield\r\n00012, pounds ,10,60.25,"Turkey, ""premium""\r\nbreast",\r\n');
+ assert.equal(r.length,1);assert.equal(r[0].name,'Turkey, "premium"\r\nbreast');
+ assert.equal(r[0].unit,'lb');assert.equal(r[0].barcode,'00012');assert.equal(r[0].price,60.25);
+});
+test('strict CSV rejects duplicate headers, shifted columns, malformed quoting, and nondecimal numbers',()=>{
+ const {engine}=setup();
+ for(const data of [
+  'name,price, PRICE ,quantity,unit\nTurkey,12,13,1,lb',
+  'name,price,quantity,unit,\nTurkey,12,1,lb,',
+  'name,price,quantity,unit,yield\nTurkey,12,1,lb',
+  'name,price,quantity,unit\nTurkey,12,1,lb,99',
+  'name,price,quantity,unit\nTur"key",12,1,lb',
+  'name,price,quantity,unit\n"Turkey"x,12,1,lb',
+  'name,price,quantity,unit\nTurkey,0x10,1,lb',
+  'name,price,quantity,unit\nTurkey,12,1e2,lb',
+  'name,price,quantity,unit\nTurkey,12,1,lb\n,,,',
+  'name,price,quantity,unit\n'
+ ])assert.throws(()=>engine.parsedCSV(data),data);
+});
+test('CSV requires explicit resolution when names and barcodes disagree and forbids duplicate barcode writes',()=>{
+ const {engine,ids,messages}=setup();
+ const turkey={...ingredient,barcode:'001'},cheese={...ingredient,id:'cheese',name:'Cheese',barcode:'002'};
+ engine.setInventory([turkey,cheese]);engine.setMenu([recipe]);
+ const rows=engine.parsedCSV('name,price,quantity,unit,barcode\nTurkey,60,10,lb,002');
+ assert.equal(rows[0].unresolved,true);assert.match(rows[0].matchReason,/Conflicting/);
+ engine.setPending(rows);ids.get('applyUpdates').onclick();assert.match(messages.at(-1),/Choose an inventory match/);
+ assert.equal(engine.getInventory()[0].price,48);
+ Object.assign(rows[0],{existingId:'turkey',unresolved:false,manualMatch:true});
+ ids.get('applyUpdates').onclick();assert.match(messages.at(-1),/Barcode already belongs/);
+ assert.equal(engine.getInventory()[0].price,48);
+ Object.assign(rows[0],{existingId:'cheese'});
+ ids.get('applyUpdates').onclick();
+ assert.equal(engine.getInventory()[1].name,'Cheese');assert.equal(engine.getInventory()[1].price,60);
+ assert.equal(engine.getInventory()[0].price,48);assert.equal(engine.compute(recipe).each,1.5);
+ const dups=engine.parsedCSV('name,price,quantity,unit,barcode\nNew A,12,1,lb,003\nNew B,12,1,lb,003');
+ engine.setPending(dups);ids.get('applyUpdates').onclick();assert.match(messages.at(-1),/appears twice/);
+ assert.equal(engine.getInventory().length,2);
+});
+test('CSV matches preserve saved name, omitted yield and barcode; explicit yield can update costs',()=>{
+ const {engine,ids}=setup();engine.setInventory([{...ingredient,barcode:'001'}]);engine.setMenu([recipe]);
+ const rows=engine.parsedCSV('name,price,quantity,unit,barcode\nSupplier turkey description,60,10,lb,001');
+ assert.equal(rows[0].existingId,'turkey');
+ const preview=InvoiceReview.prepare(rows,engine.getInventory(),[recipe]);
+ assert.equal(preview.impacts[0].after.each,1.875);
+ engine.setPending(rows);ids.get('applyUpdates').onclick();
+ const updated=engine.getInventory()[0];
+ assert.equal(updated.name,'Turkey');assert.equal(updated.yield,80);assert.equal(updated.barcode,'001');
+ assert.equal(engine.compute(recipe).each,1.875);
+ engine.setPending(engine.parsedCSV('name,price,quantity,unit,yield\nTurkey,60,10,lb,100'));
+ ids.get('applyUpdates').onclick();assert.equal(engine.getInventory()[0].yield,100);
+ assert.equal(engine.getInventory()[0].barcode,'001');assert.equal(engine.compute(recipe).each,1.5);
+});
+test('CSV refuses stale automatic matches and flags duplicate names, changed codes and incompatible units',()=>{
+ const {engine,ids,messages}=setup();const turkey={...ingredient,barcode:'001'};
+ engine.setInventory([turkey]);
+ for(const line of ['Turkey,60,10,lb,002','Turkey,60,10,each,001']){
+  const r=engine.parsedCSV('name,price,quantity,unit,barcode\n'+line);
+  assert.equal(r[0].unresolved,true);
+ }
+ const rows=engine.parsedCSV('name,price,quantity,unit\nTurkey,60,10,lb');
+ engine.setInventory([turkey,{...ingredient,id:'second',name:' turkey '}]);
+ assert.equal(engine.parsedCSV('name,price,quantity,unit\nTurkey,60,10,lb')[0].unresolved,true);
+ engine.setPending(rows);ids.get('applyUpdates').onclick();assert.match(messages.at(-1),/match changed/);
+ assert.equal(engine.getInventory()[0].price,48);
+});
 test('duplicate matches cannot overwrite a saved ingredient; one valid match updates cost', () => {
   const {engine, ids, messages}=setup();
   engine.setInventory([ingredient]);

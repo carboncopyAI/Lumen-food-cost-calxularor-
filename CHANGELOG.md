@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — supplier CSV integrity
+
+- Strict CSV quoting, unique headers, record-width and decimal validation.
+- Resolve conflicting name/barcode matches manually; prevent duplicate barcode writes and stale automatic matches.
+- Preserve matched ingredient identity and saved yield when CSV yield is blank; show incoming and saved barcodes in review.
+- Add synthetic CSV regression and browser coverage.
+
 ## 0.8.1 — invoice-to-menu integrity
 
 - Show draft and selected line totals and compare against a single explicit merchandise subtotal; flag missing or ambiguous subtotal and unmatched/limited extraction.
