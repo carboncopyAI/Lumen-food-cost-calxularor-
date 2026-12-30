@@ -742,3 +742,48 @@ test('preview-only barcode and threshold failures stay explicit and keep the typ
  assert.match(await p.textContent('#invList'),/Sub rolls/);
  assert.doesNotMatch(await p.textContent('#invList'),/00123/);
 });
+
+test('select two invoice photos at once, OCR sequentially and review combined lines before inventory approval',{timeout:150000},async t=>{
+ const p=await setup(t);await p.click('#demoProfile');await p.click('#tabImport');
+ async function picture(lines,format){
+  return Buffer.from(await p.evaluate(({lines,format})=>{
+   const canvas=document.createElement('canvas');canvas.width=1300;canvas.height=400;
+   const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,1300,400);c.fillStyle='black';c.font='bold 44px Arial, sans-serif';
+   lines.forEach((line,i)=>c.fillText(line,45,85+i*90));
+   return canvas.toDataURL('image/'+format,0.96).split(',')[1];
+  },{lines,format}),'base64');
+ }
+ const first=await picture(['SYNTHETIC INVOICE','Turkey breast 10 pounds 48.00'],'jpeg');
+ const second=await picture(['Cheddar cheese 10 pounds 42.00','SUBTOTAL 90.00'],'png');
+ const before=await p.evaluate(()=>localStorage.getItem('lumen-v3-'+localStorage.getItem('lumen-v3-active')));
+ assert.equal(await p.locator('#invoicePhoto').getAttribute('multiple'),'');
+ await p.locator('#invoicePhoto').setInputFiles([{name:'page-1.jpg',mimeType:'image/jpeg',buffer:first},{name:'page-2.png',mimeType:'image/png',buffer:second}]);
+ assert.match(await p.textContent('#photoStatus'),/page-1\.jpg, page-2\.png.*Ready for local extraction/);
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
+ const raw=await p.locator('#extractedText').inputValue();
+ assert.match(await p.textContent('#photoStatus'),/English image OCR · 2 page\(s\) · 2 suggestions/);
+ assert.match(raw,/Turkey breast\s+10\s+pounds\s+48\.00[\s\S]*Cheddar cheese\s+10\s+pounds\s+42\.00/i);
+ assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$90\.00 matches/);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(),0);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+ assert.equal(await p.evaluate(()=>localStorage.getItem('lumen-v3-'+localStorage.getItem('lumen-v3-active'))),before);
+});
+test('invalid mixed selection and unreadable HEIC give useful local fallback without applying anything',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ const photo=p.locator('#invoicePhoto');
+ await photo.setInputFiles([{name:'invoice.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')},{name:'iphone.heic',mimeType:'image/heic',buffer:Buffer.from('not an image')}]);
+ assert.match(await p.textContent('#photoStatus'),/one PDF by itself/);
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
+ await photo.setInputFiles({name:'iphone.heic',mimeType:'image/heic',buffer:Buffer.from('invalid heic')});
+ assert.match(await p.textContent('#photoStatus'),/Ready for local extraction/);
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
+ assert.match(await p.textContent('#photoStatus'),/cannot open this HEIC\/HEIF.*screenshot/);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),0);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+ await p.click('#clearInvoice');
+ assert.equal(await photo.inputValue(),'');
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
+});

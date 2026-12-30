@@ -1,6 +1,23 @@
 'use strict';
 (function () {
-  const maxBytes=12*1024*1024, maxPages=5, maxSide=2200;
+  const MiB=1024*1024, maxPdfBytes=12*MiB, maxPhotoBytes=24*MiB, maxBatchBytes=60*MiB, maxPages=5, maxSide=2200;
+  const isPdf=file=>file.type==='application/pdf'||/\.pdf$/i.test(file.name);
+  const isPhoto=file=>/\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name)||/^image\/(?:png|jpeg|webp|heic|heif)(?:-sequence)?$/i.test(file.type);
+  const isHeif=file=>/\.hei[cf]$/i.test(file.name)||/^image\/hei[cf](?:-sequence)?$/i.test(file.type);
+  function validateSelection(input) {
+    const files=Array.isArray(input)?input:input?[input]:[];
+    if(!files.length)throw new Error('Choose invoice photos or a PDF first.');
+    if(files.length>maxPages)throw new Error('Choose up to 5 photos at a time.');
+    const pdfs=files.filter(isPdf);
+    if(pdfs.length&&(files.length!==1))throw new Error('Choose one PDF by itself, or up to 5 photos of the same invoice.');
+    for(const file of files){
+      if(!file.size)throw new Error('An empty file was selected. Choose it again.');
+      if(!isPdf(file)&&!isPhoto(file))throw new Error('Choose JPEG, PNG, WebP or HEIC/HEIF photos, or a PDF.');
+      if(file.size>(isPdf(file)?maxPdfBytes:maxPhotoBytes))throw new Error(isPdf(file)?'Choose a PDF under 12 MB.':'Choose each photo under 24 MB. Try a cropped screenshot or smaller image.');
+    }
+    if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes)throw new Error('Choose photos totaling 60 MB or less.');
+    return files;
+  }
   const asset = name => new URL('vendor/'+name, document.baseURI).href;
   let tesseractReady;
   function check(signal){if(signal?.aborted)throw new DOMException('Extraction cancelled','AbortError');}
@@ -34,16 +51,14 @@
     const objectURL=URL.createObjectURL(file);
     try{
       const image=new Image();
-      await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(new Error('Unsupported or unreadable image. Try PNG, JPEG or WebP.'));image.src=objectURL;});
+      await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(new Error(isHeif(file)?'This browser cannot open this HEIC/HEIF photo. Take a screenshot of the photo in Photos, crop to the invoice, and choose the screenshot (PNG), or export a JPEG.':'Unsupported or unreadable image. Try a screenshot, PNG or JPEG.'));image.src=objectURL;});
       check(signal);const {canvas,ctx}=scaledCanvas(image.naturalWidth,image.naturalHeight);
       ctx.drawImage(image,0,0,canvas.width,canvas.height);return canvas;
     }finally{URL.revokeObjectURL(objectURL);}
   }
-  async function extract(file,{signal,onProgress=()=>{}}={}) {
-    if(!file||!file.size)throw new Error('Choose an invoice file first.');
-    if(file.size>maxBytes)throw new Error('Choose an invoice under 12 MB.');
-    const pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name);
-    if(!pdf&&!/\.(?:png|jpe?g|webp)$/i.test(file.name)&&!/^image\/(?:png|jpeg|webp)$/i.test(file.type))throw new Error('Only PDF, PNG, JPEG and WebP invoices are supported.');
+  async function extract(input,{signal,onProgress=()=>{}}={}) {
+    const files=validateSelection(input),file=files[0],pdf=isPdf(file);
+    let photoLabel='';
     let worker=null,pdfDocument=null,loadingTask=null,renderTask=null;
     const abort=()=>{try{renderTask?.cancel();}catch{};if(worker)worker.terminate().catch(()=>{});if(loadingTask)loadingTask.destroy().catch(()=>{});};
     signal?.addEventListener('abort',abort,{once:true});
@@ -59,7 +74,7 @@
           langPath:asset('tesseract/lang'),
           workerBlobURL:false,
           cacheMethod:'write',
-          logger:m=>{if(!signal?.aborted&&m.status==='recognizing text')onProgress('Reading image… '+Math.round((m.progress||0)*100)+'%');}
+          logger:m=>{if(!signal?.aborted&&m.status==='recognizing text')onProgress((photoLabel||'Reading image')+'… '+Math.round((m.progress||0)*100)+'%');}
         });
         check(signal);
       }
@@ -69,9 +84,17 @@
     try{
       check(signal);
       if(!pdf){
-        const canvas=await imageCanvas(file,signal);
-        try{return {text:await recognize(canvas),pages:1,method:'English image OCR'};}
-        finally{canvas.width=canvas.height=1;}
+        const pages=[];
+        for(let i=0;i<files.length;i++){
+          check(signal);
+          photoLabel='Reading photo '+(i+1)+' of '+files.length;
+          onProgress('Opening photo '+(i+1)+' of '+files.length+'…');
+          let canvas;
+          try{canvas=await imageCanvas(files[i],signal);pages.push(await recognize(canvas));}
+          catch(e){if(e.name==='AbortError')throw e;throw new Error('Photo '+(i+1)+' of '+files.length+': '+e.message);}
+          finally{if(canvas)canvas.width=canvas.height=1;}
+        }
+        return {text:pages.join('\n\n'),pages:pages.length,method:'English image OCR'};
       }
       onProgress('Opening PDF on this device…');
       const pdfjs=await import(asset('pdf/pdf.min.mjs'));
@@ -108,5 +131,5 @@
       if(loadingTask)try{await loadingTask.destroy();}catch{}
     }
   }
-  window.InvoiceExtract={extract};
+  window.InvoiceExtract={extract,validateSelection};
 })();

@@ -857,3 +857,41 @@ test('preview-only mode refuses barcode, threshold, deletion and duplication wit
  assert.equal(t.engine.getMenu().length,1);
  assert.equal(JSON.stringify([...t.storage]),stored);
 });
+
+test('invoice file validation accepts multiple iPhone photos and bounded image batches before OCR',()=>{
+ const context=vm.createContext({window:{},document:{},URL});
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const check=context.window.InvoiceExtract.validateSelection,MB=1024*1024;
+ const first={name:'IMG_1001.HEIC',type:'image/heic',size:8*MB},second={name:'IMG_1002.HEIF',type:'',size:18*MB};
+ assert.equal(check([first,second]).length,2);
+ assert.equal(check({name:'page.jpg',type:'image/jpeg',size:24*MB}).length,1);
+ assert.equal(check({name:'invoice.pdf',type:'application/pdf',size:12*MB}).length,1);
+ assert.throws(()=>check([first,{name:'invoice.pdf',type:'application/pdf',size:MB}]),/one PDF by itself/);
+ assert.throws(()=>check(Array(6).fill(first)),/up to 5 photos/);
+ assert.throws(()=>check([{...first,size:24*MB+1}]),/under 24 MB/);
+ assert.throws(()=>check([{...second,size:21*MB},{...second,size:21*MB},{...second,size:21*MB}]),/60 MB/);
+ assert.throws(()=>check({name:'invoice.pdf',type:'application/pdf',size:12*MB+1}),/under 12 MB/);
+ assert.throws(()=>check({name:'wrong.txt',type:'text/plain',size:25}),/Choose JPEG/);
+ assert.throws(()=>check({...first,size:0}),/empty file/);
+});
+
+test('multi-photo extractor opens each file in order, reuses one worker, and does not return a partial result if a later photo fails',async()=>{
+ const calls=[],canvas=()=>({width:0,height:0,getContext:()=>({fillRect(){},drawImage(bitmap){calls.push('draw '+bitmap.name)}})});
+ const context=vm.createContext({URL,DOMException,window:{Tesseract:{createWorker:async()=>{calls.push('worker');return {
+  recognize:async()=>({data:{text:'page '+calls.filter(c=>c.startsWith('draw')).length}}),
+  terminate:async()=>{calls.push('terminate')}
+ }}}},document:{baseURI:'https://example.test/',createElement:()=>canvas()},createImageBitmap:async f=>{
+  if(f.bad)throw Error('decode failed');return {name:f.name,width:400,height:300,close:()=>calls.push('close '+f.name)}
+ },Image:class{set src(v){this.onerror()}},});
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const extract=context.window.InvoiceExtract.extract;
+ const first=new Blob(['x'],{type:'image/jpeg'}),second=new Blob(['y'],{type:'image/heic'});
+ Object.assign(first,{name:'01.jpg'});Object.assign(second,{name:'02.heic'});
+ const progress=[],result=await extract([first,second],{onProgress:m=>progress.push(m)});
+ assert.equal(result.text,'page 1\n\npage 2');assert.equal(result.pages,2);
+ assert.deepEqual(calls,['draw 01.jpg','close 01.jpg','worker','draw 02.heic','close 02.heic','terminate']);
+ assert.ok(progress.includes('Opening photo 2 of 2…'));
+ calls.length=0;second.bad=true;
+ await assert.rejects(extract([first,second]),/Photo 2 of 2: This browser cannot open this HEIC\/HEIF photo/);
+ assert.equal(calls.at(-1),'terminate');
+});
