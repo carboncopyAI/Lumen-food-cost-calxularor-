@@ -236,7 +236,7 @@ test('pasted/manual invoice draft cannot cross workspaces or change inventory', 
 test('supplier case sample converts quantities and updates a recipe while preserving saved yield and identity',async t=>{
  const p=await setup(t);
  await p.click('#demoProfile');
- await p.click('#tabImport');await p.click('#tryPackSample');
+ await p.click('#tabImport');await p.locator('#demoScanTools summary').click();await p.click('#tryPackSample');
  assert.equal(await p.locator('#invoiceDraft-0-qty').inputValue(),'20');
  assert.equal(await p.locator('#invoiceDraft-1-qty').inputValue(),'48');
  assert.equal(await p.isDisabled('#stageInvoice'),true);
@@ -841,4 +841,71 @@ test('camera selection validates batches, retains valid photos on rejected captu
  await p.click('#newProfile');await p.click('#tabImport');
  assert.match(await p.textContent('#invoiceSelection'),/No invoice selected/);
  assert.equal(await p.isDisabled('#extractInvoice'),true);
+});
+
+test('blank or cancelled invoice selection never generates example prices; clearing text removes stale suggestions',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ assert.equal(await p.locator('#extractedText').inputValue(),'');
+ assert.equal(await p.locator('#extractedText').getAttribute('placeholder'),'No invoice text yet');
+ assert.equal(await p.locator('#demoScanTools').isVisible(),false);
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
+ assert.equal(await p.locator('#invoicePhoto').getAttribute('accept'),'image/*,.heic,.heif');
+ assert.equal(await p.locator('#invoicePDF').getAttribute('accept'),'.pdf,application/pdf');
+ await p.locator('#invoicePhoto').dispatchEvent('cancel');
+ assert.match(await p.textContent('#photoStatus'),/No new file received.*No prices calculated/);
+ await p.click('#suggestInvoice');
+ assert.match(await p.textContent('#photoStatus'),/No invoice text was received.*No prices calculated/);
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
+ assert.equal(await p.locator('#invoiceBreakdown').isVisible(),false);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+ await p.fill('#extractedText','Actual item 10 lb 63.25');await p.click('#suggestInvoice');
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
+ await p.locator('#invoiceDrafts input[type=checkbox]').check();
+ await p.fill('#extractedText',' ');
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
+ assert.equal(await p.locator('#invoiceBreakdown').isVisible(),false);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+ await p.click('#tabInv');await p.click('#newInv');
+ await p.fill('#iQty','10');
+ assert.equal(await p.textContent('#unitPreview'),'');
+});
+test('live camera fallback captures a local JPEG without a file picker and releases camera on clear',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ // Emulate a browser media stream with a synthetic document, not a real camera or network.
+ await p.evaluate(()=>{
+  const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=400;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,1200,400);
+  ctx.fillStyle='black';ctx.font='bold 48px Arial';ctx.fillText('Sample material 10 lb 63.25',30,100);
+  const stream=canvas.captureStream(8);
+  window.__testInvoiceStream=stream;
+  Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>stream});
+  window.__testInvoicePaint=setInterval(()=>{ctx.fillStyle='black';ctx.fillRect(0,0,2,2)},100);
+ });
+ await p.click('#startInvoiceCamera');
+ await p.waitForFunction(()=>!document.querySelector('#captureInvoiceFrame').disabled&&document.querySelector('#invoiceVideo').videoWidth>0);
+ await p.click('#captureInvoiceFrame');
+ await p.waitForFunction(()=>document.querySelector('#invoiceSelection').textContent.includes('invoice-page-1.jpg'));
+ assert.equal(await p.isDisabled('#extractInvoice'),false);
+ await p.waitForFunction(()=>document.querySelector('#invoicePreview').naturalWidth>0);
+ await p.click('#captureInvoiceFrame');
+ await p.waitForFunction(()=>document.querySelector('#invoiceSelection').textContent.includes('invoice-page-2.jpg'));
+ await p.click('#clearInvoice');
+ assert.equal(await p.locator('#invoiceCameraPanel').isVisible(),false);
+ assert.equal(await p.locator('#invoicePreview').isVisible(),false);
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
+ assert.equal(await p.evaluate(()=>{clearInterval(window.__testInvoicePaint);return window.__testInvoiceStream.getTracks().every(track=>track.readyState==='ended')}),true);
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
+});
+test('a failed re-extraction never leaves old draft pricing or permits staging',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ await p.locator('#invoicePhoto').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
+ await p.fill('#extractedText','Real item 10 lb 63.25');await p.click('#suggestInvoice');
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
+ assert.match(await p.textContent('#photoStatus'),/Extraction could not finish.*No prices calculated/);
+ assert.equal(await p.locator('#extractedText').inputValue(),'');
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
+ assert.equal(await p.locator('#invoiceBreakdown').isVisible(),false);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
 });
