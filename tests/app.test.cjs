@@ -558,6 +558,7 @@ test('CSV approval keeps reviewed rows and original kitchen when persistent stor
  const p=await setup(t);
  await p.click('#demoProfile');
  const workspace=await p.locator('#profile').inputValue(),key='lumen-v3-'+workspace;
+ await p.click('#tabInv');
  const before=await p.evaluate(k=>localStorage.getItem(k),key);
  const original=JSON.parse(before);
  await p.click('#tabImport');
@@ -594,4 +595,63 @@ test('CSV approval keeps reviewed rows and original kitchen when persistent stor
  assert.equal(after.inventory.filter(i=>i.name==='New ingredient').length,1);
  assert.deepEqual(after.menu,original.menu);
  assert.equal(after.inventory.find(i=>i.id==='demo-turkey').priceHistory.length,original.inventory.find(i=>i.id==='demo-turkey').priceHistory.length+1);
+});
+
+test('manual ingredient and recipe saves survive storage failure without changing stored data or the form, then retry and persist',async t=>{
+ const p=await setup(t);
+ await p.click('#demoProfile');
+ const workspace=await p.locator('#profile').inputValue(),key='lumen-v3-'+workspace;
+ await p.click('#tabInv');
+ const before=await p.evaluate(k=>localStorage.getItem(k),key);
+ await p.evaluate(k=>{
+  const set=Storage.prototype.setItem;
+  window.__lumenRestoreSetItem=()=>{Storage.prototype.setItem=set};
+  Storage.prototype.setItem=function(name,value){
+   if(name===k)throw new DOMException('Synthetic quota failure','QuotaExceededError');
+   return set.call(this,name,value);
+  };
+ },key);
+ const dialogs=[],accept=d=>{dialogs.push(d.message());return d.accept()};
+ p.on('dialog',accept);
+ // Ingredient edit.
+ await p.locator('#invList .list',{hasText:'Turkey breast'}).getByRole('button',{name:'Edit'}).click();
+ await p.fill('#iPrice','60');
+ await p.click('#saveInv');
+ await p.waitForFunction(()=>document.body.textContent.length>0);
+ assert.ok(dialogs.some(m=>/Could not save/.test(m)),dialogs.join(' | '));
+ assert.equal(await p.inputValue('#iPrice'),'60');
+ assert.equal(await p.locator('#invForm').isVisible(),true);
+ assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),before);
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$48\.00 for 10 lb/s);
+ await p.evaluate(()=>window.__lumenRestoreSetItem());
+ await p.click('#saveInv');
+ assert.equal(await p.locator('#invForm').isVisible(),false);
+ await p.reload();
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$60\.00 for 10 lb/s);
+ // Recipe edit, with failure again.
+ const mid=await p.evaluate(k=>localStorage.getItem(k),key);
+ await p.evaluate(k=>{
+  const set=Storage.prototype.setItem;
+  window.__lumenRestoreSetItem=()=>{Storage.prototype.setItem=set};
+  Storage.prototype.setItem=function(name,value){
+   if(name===k)throw new DOMException('Synthetic quota failure','QuotaExceededError');
+   return set.call(this,name,value);
+  };
+ },key);
+ await p.click('#tabMenu');
+ await p.locator('#menuList .list',{hasText:'Turkey cheddar sandwich'}).getByRole('button',{name:'Edit recipe'}).click();
+ await p.fill('#mSell','11');
+ dialogs.length=0;
+ await p.click('#saveMenu');
+ assert.ok(dialogs.some(m=>/Could not save/.test(m)),dialogs.join(' | '));
+ assert.equal(await p.inputValue('#mSell'),'11');
+ assert.equal(await p.locator('#menuForm').isVisible(),true);
+ assert.equal(await p.evaluate(k=>localStorage.getItem(k),key),mid);
+ await p.evaluate(()=>window.__lumenRestoreSetItem());
+ await p.click('#saveMenu');
+ await p.reload();
+ await p.click('#tabMenu');
+ await p.locator('#menuList .list',{hasText:'Turkey cheddar sandwich'}).getByRole('button',{name:'Edit recipe'}).click();
+ assert.equal(await p.inputValue('#mSell'),'11');
+ p.off('dialog',accept);
 });
