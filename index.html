@@ -314,17 +314,38 @@ function renderPending(){
  });renderApprovalPreview()
 }
 $('invoiceCSV').onchange=async()=>{const generation=++importGeneration;try{const f=$('invoiceCSV').files[0];if(!f)return;pending=[];renderPending();if(f.size>500000)throw Error('CSV must be under 500 KB');const text=await f.text();if(generation!==importGeneration)return;pending=parsedCSV(text);renderPending()}catch(e){if(generation!==importGeneration)return;pending=[];renderPending();alert('CSV import error: '+e.message)}finally{if(generation===importGeneration)$('invoiceCSV').value=''}};
+// Import approvals must be durable: the normal editor's preview fallback is
+// intentionally not used here. Persist the complete candidate before switching
+// in-memory inventory or clearing any reviewed rows.
+function persistApprovedImport(candidate){
+ if(!nativeStorage)throw Error('Persistent browser storage is unavailable.');
+ const persistedProfiles=JSON.parse(nativeStorage.getItem(profileKey)||'null');
+ if(!Array.isArray(persistedProfiles)||!persistedProfiles.some(p=>p&&p.id===active))
+  throw Error('This workspace is not saved persistently.');
+ const key='lumen-v3-'+active;
+ nativeStorage.setItem(key,JSON.stringify(candidate));
+ ephemeral.delete(key);
+}
 $('applyUpdates').onclick=()=>{
  const accepted=pending.filter(x=>x.approved);if(!accepted.length)return;
  const review=InvoiceReview.prepare(pending,db.inventory,db.menu);
  if(!review.ok)return alert(review.error);
  if(!confirm('Apply '+review.changes.length+' changes to inventory and recalculate linked menu costs? Selling prices will not change.'))return;
  const now=new Date().toISOString();
- for(const {old,next,row:x} of review.changes){
-  const saved=PriceHistory.record(old,{...next,id:old?.id||uid()},x.invoice?'invoice':'csv',now,x.invoice?x.supplier:'');
-  if(old)db.inventory=db.inventory.map(i=>i.id===old.id?saved:i);else db.inventory.push(saved);
+ try{
+  const replacements=new Map(),additions=[];
+  for(const {old,next,row:x} of review.changes){
+   const saved=PriceHistory.record(old,{...next,id:old?.id||uid()},x.invoice?'invoice':'csv',now,x.invoice?x.supplier:'');
+   if(old)replacements.set(old.id,saved);else additions.push(saved);
+  }
+  const candidate={...db,inventory:[...db.inventory.map(i=>replacements.get(i.id)||i),...additions]};
+  persistApprovedImport(candidate);
+  db=candidate;
+ }catch{
+  const message='Could not save inventory updates. Browser storage may be unavailable or full, or this workspace may not be saved. No updates were applied; reviewed lines are still here. Export a backup of your current kitchen before freeing space or reopening in a normal browser.';
+  $('importStatus').textContent=message;alert(message);return;
  }
- save();pending=[];renderPending();renderI();renderM();refreshBarcodeIngredients();alert('Inventory updated. Linked menu costs have been recalculated.')
+ pending=[];renderPending();renderI();renderM();refreshBarcodeIngredients();alert('Inventory updated. Linked menu costs have been recalculated.')
 };
 $('sampleCSV').onclick=()=>{const text='name,price,quantity,unit,yield,barcode\nTurkey breast,58,10,lb,100,\nCheddar cheese,42,10,lb,100,\nSub rolls,36,48,each,100,\n';const url=URL.createObjectURL(new Blob([text],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='lumen-supplier-template.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 function refreshBarcodeIngredients(){const sel=$('barcodeIngredient'),v=sel.value;sel.replaceChildren();sel.append(new Option('Choose ingredient',''));db.inventory.forEach(i=>sel.append(new Option(i.name,i.id)));sel.value=db.inventory.some(i=>i.id===v)?v:''}
