@@ -328,7 +328,7 @@ $('applyUpdates').onclick=()=>{
 };
 $('sampleCSV').onclick=()=>{const text='name,price,quantity,unit,yield,barcode\nTurkey breast,58,10,lb,100,\nCheddar cheese,42,10,lb,100,\nSub rolls,36,48,each,100,\n';const url=URL.createObjectURL(new Blob([text],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='lumen-supplier-template.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 function refreshBarcodeIngredients(){const sel=$('barcodeIngredient'),v=sel.value;sel.replaceChildren();sel.append(new Option('Choose ingredient',''));db.inventory.forEach(i=>sel.append(new Option(i.name,i.id)));sel.value=db.inventory.some(i=>i.id===v)?v:''}
-$('lookupBarcode').onclick=()=>{const v=$('barcodeInput').value.trim(),match=db.inventory.find(i=>i.barcode===v&&v);$('scanMessage').textContent=!v?'Scan or enter a barcode first.':match?`Found ${match.name} — ${cash(match.price)} per bulk pack. No price changed.`:'No saved match. Select an ingredient to link this barcode.';if(match)$('barcodeIngredient').value=match.id};
+$('lookupBarcode').onclick=()=>{const v=$('barcodeInput').value.trim(),shared=v?db.inventory.filter(i=>i.barcode===v):[];if(shared.length>1){$('scanMessage').textContent='This barcode is shared by '+shared.length+' ingredients ('+shared.map(i=>i.name).join(', ')+'). No ingredient was selected; choose one manually if needed.';$('barcodeIngredient').value='';return}const match=shared[0];$('scanMessage').textContent=!v?'Scan or enter a barcode first.':match?`Found ${match.name} — ${cash(match.price)} per bulk pack. No price changed.`:'No saved match. Select an ingredient to link this barcode.';if(match)$('barcodeIngredient').value=match.id};
 $('linkBarcode').onclick=()=>{const code=$('barcodeInput').value.trim(),id=$('barcodeIngredient').value;if(!code||!id)return alert('Enter a barcode and choose an ingredient.');if(db.inventory.some(i=>i.barcode===code&&i.id!==id))return alert('This barcode is already assigned to another ingredient.');db.inventory=db.inventory.map(i=>i.id===id?{...i,barcode:code}:i);save();$('scanMessage').textContent='Barcode linked and saved for this workspace.'};
 function stopCamera(){cameraGeneration++;scanning=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('scannerVideo').classList.add('hidden');$('cameraStop').classList.add('hidden')}
 $('cameraStop').onclick=stopCamera;
@@ -424,5 +424,83 @@ $('stageInvoice').onclick=()=>{
  });
  renderPending();resetPhotoDraft();$('importStatus').textContent=pending.length+' checked invoice lines ready for final inventory approval. Nothing has been changed yet.';
 };
-$('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:3,...db},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='lumen-cost-engine-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};$('import').onclick=()=>$('file').click();$('file').onchange=async()=>{try{const file=$('file').files[0];if(!file)return;const d=JSON.parse(await file.text());if(!Array.isArray(d.inventory)||!Array.isArray(d.menu)||!d.inventory.every(i=>i&&i.name&&units[i.unit]&&i.qty>0&&i.yield>0&&i.yield<=100&&i.price>=0)||!d.menu.every(m=>m&&Array.isArray(m.lines)))throw Error('Unsupported backup');if(confirm('Replace all saved data with this backup?')){resetImport();$('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');db={inventory:d.inventory.map(i=>({...i,priceHistory:PriceHistory.sanitize(i.priceHistory)})),menu:d.menu,watchThreshold:PriceHistory.threshold(d.watchThreshold)};save();renderI();renderM();alert('Backup imported')}}catch(e){alert('Cannot import: '+e.message)}finally{$('file').value=''}};renderI();renderM()})();
+// Restore only into a separate workspace. Validate before touching storage.
+function validateBackup(d){
+ const fail=message=>{throw Error(message)};
+ const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+ const str=x=>typeof x==='string'&&x.trim().length>0;
+ const num=x=>(typeof x==='number'||typeof x==='string'&&x.trim()!=='')&&Number.isFinite(Number(x));
+ if(!obj(d)||![undefined,1,2,3].includes(d.version)||!Array.isArray(d.inventory)||!Array.isArray(d.menu))fail('Unsupported backup format or version.');
+ const ids=new Set(),menuIds=new Set(),barcodes=new Set(),supplierCodes=new Set(),duplicateBarcodes=new Set();
+ let warnings=0;
+ const inventory=d.inventory.map((i,index)=>{
+  const label='Ingredient '+(index+1);
+  if(!obj(i)||!str(i.id)||!str(i.name)||ids.has(i.id)||!['price','qty','yield'].every(k=>num(i[k]))||typeof i.unit!=='string'||!PriceHistory.snapshot(i))fail(label+' has invalid purchase terms, name, or duplicate/missing ID.');
+  ids.add(i.id);
+  const barcode=i.barcode??'';
+  // Legacy exports may share a barcode between ingredients. Keep every record and
+  // report the ambiguity instead of rejecting an otherwise intact backup.
+  if(typeof barcode!=='string')fail(label+' has an invalid barcode.');
+  if(barcode&&barcodes.has(barcode))duplicateBarcodes.add(barcode);
+  if(barcode)barcodes.add(barcode);
+  if(i.supplierRefs!==undefined&&!Array.isArray(i.supplierRefs))fail(label+' has invalid supplier codes.');
+  const supplierRefs=InvoiceCore.refs(i);
+  if(supplierRefs.length!==(i.supplierRefs?.length??0))fail(label+' has invalid supplier codes.');
+  for(const ref of supplierRefs){
+   if(typeof ref.sku!=='string')fail(label+' has invalid supplier code.');
+   const key=JSON.stringify([ref.supplier.trim().toLowerCase().replace(/\s+/g,' '),ref.sku.trim()]);
+   if(supplierCodes.has(key))fail(label+' has a duplicate supplier code.');
+   supplierCodes.add(key);
+  }
+  const priceHistory=PriceHistory.sanitize(i.priceHistory);
+  if(i.priceHistory!==undefined&&(!Array.isArray(i.priceHistory)||priceHistory.length!==i.priceHistory.length))fail(label+' has invalid price history.');
+  return {id:i.id,name:i.name,...PriceHistory.snapshot(i),barcode,priceHistory,...(supplierRefs.length?{supplierRefs:supplierRefs.map(r=>({supplier:r.supplier,sku:r.sku}))}:{})};
+ });
+ const menu=d.menu.map((m,index)=>{
+  const label='Recipe '+(index+1);
+  if(!obj(m)||!str(m.id)||!str(m.name)||menuIds.has(m.id)||!Array.isArray(m.lines)||!['servings','extra','target','sell'].every(k=>num(m[k]))||Number(m.servings)<=0||Number(m.extra)<0||Number(m.target)<=0||Number(m.target)>100||Number(m.sell)<0)fail(label+' has invalid fields or duplicate/missing ID.');
+  menuIds.add(m.id);
+  const lines=m.lines.map(l=>{
+   if(!obj(l)||!str(l.ingredient)||!num(l.quantity)||Number(l.quantity)<0||typeof l.unit!=='string'||!Object.hasOwn(units,l.unit))fail(label+' has an invalid ingredient line.');
+   return {ingredient:l.ingredient,quantity:Number(l.quantity),unit:l.unit};
+  });
+  const recipe={id:m.id,name:m.name,servings:Number(m.servings),extra:Number(m.extra),target:Number(m.target),sell:Number(m.sell),lines};
+  // A legitimately deleted ingredient or changed measurement family may leave a
+  // saved recipe needing attention. Preserve it, rather than inventing a match.
+  if(!ReportCore.evaluateRecipe(recipe,inventory).valid)warnings++;
+  return recipe;
+ });
+ if(d.watchThreshold!==undefined&&(!num(d.watchThreshold)||Number(d.watchThreshold)<1||Number(d.watchThreshold)>100))fail('Invalid price-watch threshold.');
+ return {data:{inventory,menu,watchThreshold:PriceHistory.threshold(d.watchThreshold)},duplicateBarcodes:duplicateBarcodes.size,warnings,name:str(d.workspace)?d.workspace.trim().slice(0,42)+' (restored)':'Restored kitchen'};
+}
+function restoreBackup(checked){
+ if(!nativeStorage)throw Error('Persistent browser storage is unavailable. No workspace was imported.');
+ // Never overwrite an existing workspace, including an orphaned storage key.
+ let id;do{id='restore-'+uid()}while(profiles.some(p=>p.id===id)||nativeStorage.getItem('lumen-v3-'+id)!==null);
+ const key='lumen-v3-'+id, next=[...profiles,{id,name:checked.name}];
+ const oldProfiles=nativeStorage.getItem(profileKey),oldActive=nativeStorage.getItem(activeKey);
+ try{
+  nativeStorage.setItem(key,JSON.stringify(checked.data));
+  nativeStorage.setItem(profileKey,JSON.stringify(next));
+  nativeStorage.setItem(activeKey,id);
+ }catch{
+  // Best effort rollback of only the new workspace and its metadata.
+  try{nativeStorage.removeItem(key);if(oldProfiles===null)nativeStorage.removeItem(profileKey);else nativeStorage.setItem(profileKey,oldProfiles);if(oldActive===null)nativeStorage.removeItem(activeKey);else nativeStorage.setItem(activeKey,oldActive)}catch{}
+  throw Error('Could not save the restored workspace. Browser storage may be full. Your existing kitchen records were not replaced.');
+ }
+ ephemeral.delete(profileKey);ephemeral.delete(activeKey);ephemeral.delete(key);
+ resetImport();profiles=next;active=id;db=checked.data;editingInv=null;editingMenu=null;lines=[];
+ $('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');
+ renderProfiles();show('inv');renderI();renderM();
+}
+$('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({version:3,...db,workspace:profiles.find(p=>p.id===active)?.name||'Kitchen'},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='lumen-cost-engine-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+$('import').onclick=()=>$('file').click();
+$('file').onchange=async()=>{try{
+ const file=$('file').files[0];if(!file)return;
+ if(file.size>8*1024*1024)throw Error('Backup exceeds the 8 MiB import limit.');
+ const checked=validateBackup(JSON.parse(await file.text()));
+ const summary='Restore '+checked.data.inventory.length+' ingredient(s) and '+checked.data.menu.length+' recipe(s) into a NEW workspace? Your current kitchen will not be replaced.'+(checked.warnings?' '+checked.warnings+' recipe(s) need attention after restore.':'')+(checked.duplicateBarcodes?' Warning: '+checked.duplicateBarcodes+' barcode'+(checked.duplicateBarcodes===1?' is':'s are')+' shared by more than one ingredient. Every ingredient is kept, but barcode lookup and CSV barcode matching will not choose between them until you assign distinct barcodes.':'');
+ if(confirm(summary)){restoreBackup(checked);alert('Backup imported into a separate workspace.')}
+}catch(e){alert('Cannot import: '+e.message)}finally{$('file').value=''}};
+renderI();renderM()})();
 </script></html>
