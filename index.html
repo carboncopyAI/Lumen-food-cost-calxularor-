@@ -310,7 +310,7 @@ function parsedCSV(text){
    throw Error('Invalid CSV record '+record+': check name, decimal price, quantity, unit, yield and barcode.');
   const match=InvoiceReview.matchCSV(terms,db.inventory);
   return {...terms,id:uid(),csv:true,yieldEdited:!!yieldText,existingId:match.id,unresolved:match.unresolved,matchReason:match.reason,approved:true};
- });
+ }).filter(row=>!InvoiceCore.isInvoiceCharge(row.name));
 }
 function selectedYield(x,old){return InvoiceReview.selectedYield(x,old)}
 function renderApprovalPreview(){

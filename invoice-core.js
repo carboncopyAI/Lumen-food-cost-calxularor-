@@ -95,6 +95,19 @@
     }
     return row;
   }
+  function isInvoiceCharge(line) {
+    let text=String(line||'').replace(/^SKU\s+[A-Za-z0-9][A-Za-z0-9._/-]{0,63}\s*\|\s*/i,'');
+    // Drop leading distributor codes (UPC / item numbers) and trailing quantities, units and prices.
+    text=text.replace(/^(?:[^A-Za-z]{0,6}\d[\d\s.,=-]*?)(?=[A-Za-z])/,'');
+    const words=text.toLowerCase().replace(/[^a-z]+/g,' ').trim().split(' ').filter(Boolean);
+    if(!words.length)return false;
+    const charge=new Set(['surcharge','surcharges','surchg','surch','charge','charges','chg','fee','fees']);
+    const context=new Set(['fuel','energy','delivery']);
+    const filler=new Set(['and','or','the','of','for','per','a','x',...Object.keys(aliases).flatMap(k=>k.split(' ')),'cs','case','cases','pack','packs','pk','box','boxes','ea']);
+    if(!words.some(w=>charge.has(w)))return false;
+    if(!words.some(w=>context.has(w))&&!words.every(w=>charge.has(w)||filler.has(w)))return false;
+    return words.every(w=>charge.has(w)||context.has(w)||filler.has(w));
+  }
   function suggestions(text) {
     const rows=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
     let truncated=input.length>200000||lines.length>1500;
@@ -104,6 +117,10 @@
       if(rows.length>=100){truncated=true;break;}
       if(line.length>260){skipped.push(line.slice(0,260)+'…');continue;}
       if(/^(?:invoice|bill to|ship to|subtotal|sub total|merchandise subtotal|merchandise sub total|total|tax|sales tax|shipping|freight|discount|balance|amount due|payment|credit|date|page|qty|quantity|description|item\s+(?:quantity|qty|description)|unit price|thank you)(?:\s|:|$)/i.test(line))continue;
+      // Fuel, energy and delivery surcharges/fees are invoice charges, not ingredients.
+      // Only a name made entirely of charge, fuel/energy/delivery and connector words is excluded,
+      // so real items such as "Sterno fuel" or "Energy drink" stay.
+      if(isInvoiceCharge(line))continue;
       const columns=purchaseColumns(line);
       if(columns!==undefined){
         if(columns)rows.push(columns);else skipped.push(line);
@@ -164,5 +181,5 @@
       return line.trim();
     }).filter(Boolean).join('\n');
   }
-  return {canonicalUnit,valid,suggestions,pdfLines,compatible,matchIngredient,validSku,supplierKey,skuKey,refs,hasRef};
+  return {canonicalUnit,valid,suggestions,pdfLines,isInvoiceCharge,compatible,matchIngredient,validSku,supplierKey,skuKey,refs,hasRef};
 });
