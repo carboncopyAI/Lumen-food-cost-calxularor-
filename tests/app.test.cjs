@@ -1016,3 +1016,172 @@ test('P0 iOS ChatGPT WKWebView emulation: missing getUserMedia fails clearly, vi
  assert.equal(await p.locator('#invoiceBreakdown').isVisible(), false);
  assert.equal(await p.isDisabled('#stageInvoice'), true);
 });
+
+test('P0 adversarial attachments: renamed .jpg, zero-byte, truncated JPEG, oversized file, and PDF header with garbage all fail closed and keep earlier verified data intact', async t => {
+ const p = await setup(t);
+ // Seed verified inventory first so we can prove it is never touched.
+ await ingredient(p, 'Verified Turkey', '50', '10', '100');
+ const savedBefore = await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active')));
+ await p.click('#tabImport');
+
+ // Create a real valid JPEG and a truncated half of that exact JPEG (starts with FF D8, missing FF D9).
+ const realJpeg = Buffer.from(await p.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 400; c.height = 200;
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 400, 200);
+  ctx.fillStyle = '#000'; ctx.font = 'bold 28px Arial'; ctx.fillText('Turkey breast 10 lb 48.00', 20, 100);
+  return c.toDataURL('image/jpeg', 0.92).split(',')[1];
+ }), 'base64');
+ const truncatedJpeg = realJpeg.subarray(0, Math.floor(realJpeg.length * 0.45));
+
+ // Attach a verified valid photo first.
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'verified.jpg', mimeType: 'image/jpeg', buffer: realJpeg });
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled);
+ await p.waitForFunction(() => document.querySelector('#invoicePreview').naturalWidth === 400);
+
+ async function assertEarlierIntactAndZeroCalc() {
+  assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+  assert.equal(await p.locator('#invoiceBreakdown').isVisible(), false);
+  assert.equal(await p.isDisabled('#stageInvoice'), true);
+  assert.equal(await p.locator('#photoStatus').evaluate(el => el.classList.contains('error')), true);
+  assert.match(await p.textContent('#invoiceSelection'), /1\. verified\.jpg/);
+  assert.equal(await p.locator('#invoicePreview').isVisible(), true);
+  assert.equal(await p.isDisabled('#extractInvoice'), false);
+  assert.equal(await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active'))), savedBefore);
+ }
+
+ // 1. Non-image text file renamed .jpg
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'not-an-image.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('plain text masquerading as a jpg') });
+ await p.waitForFunction(() => /Unsupported or unreadable image.*Previous selection kept/.test(document.querySelector('#photoStatus').textContent));
+ await assertEarlierIntactAndZeroCalc();
+
+ // 2. Zero-byte image and zero-byte PDF
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'zero.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(0) });
+ await p.waitForFunction(() => /empty file.*Previous selection kept/i.test(document.querySelector('#photoStatus').textContent));
+ await assertEarlierIntactAndZeroCalc();
+ await p.locator('#invoicePDF').setInputFiles({ name: 'zero.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(0) });
+ await p.waitForFunction(() => /empty file.*Previous selection kept/i.test(document.querySelector('#photoStatus').textContent));
+ await assertEarlierIntactAndZeroCalc();
+
+ // 3. Truncated JPEG (valid FF D8 header cut off before FF D9 EOI)
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'truncated.jpg', mimeType: 'image/jpeg', buffer: truncatedJpeg });
+ await p.waitForFunction(() => /Truncated or incomplete JPEG.*Previous selection kept/i.test(document.querySelector('#photoStatus').textContent));
+ await assertEarlierIntactAndZeroCalc();
+
+ // 4. Oversized file (> 24 MB photo) via DataTransfer-style synthetic File exceeding 24 MiB
+ await p.evaluate(() => {
+  const big = new File([new Uint8Array(16)], 'oversized.jpg', { type: 'image/jpeg' });
+  Object.defineProperty(big, 'size', { value: 25 * 1024 * 1024 });
+  const input = document.querySelector('#invoicePhoto');
+  Object.defineProperty(input, 'files', { configurable: true, get: () => [big] });
+  input.dispatchEvent(new Event('change'));
+  delete input.files;
+ });
+ await p.waitForFunction(() => /under 24 MB.*Previous selection kept/i.test(document.querySelector('#photoStatus').textContent));
+ await assertEarlierIntactAndZeroCalc();
+
+ // 5. PDF header with garbage after it: fails cleanly during extraction, 0 rows, 0 calculations, inventory untouched.
+ await p.locator('#invoicePDF').setInputFiles({ name: 'garbage.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n\x00\xffGARBAGE_NOT_A_REAL_PDF_STRUCTURE') });
+ await p.waitForFunction(() => /1\. garbage\.pdf/.test(document.querySelector('#invoiceSelection').textContent));
+ await p.click('#extractInvoice');
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled && /Extraction could not finish/.test(document.querySelector('#photoStatus').textContent));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.locator('#invoiceBreakdown').isVisible(), false);
+ assert.equal(await p.isDisabled('#stageInvoice'), true);
+ assert.equal(await p.locator('#photoStatus').evaluate(el => el.classList.contains('error')), true);
+ assert.equal(await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active'))), savedBefore);
+
+ // 6. Direct processing boundary calls from page context with null, [], and fake File object all reject cleanly.
+ const directErrors = await p.evaluate(async () => {
+  const out = [];
+  for (const bad of [null, [], [{ name: 'fake.jpg', type: 'image/jpeg', size: 128 }]]) {
+   try { await window.InvoiceExtract.extract(bad); out.push('UNEXPECTED_OK'); }
+   catch (e) { out.push(e.message); }
+  }
+  return out;
+ });
+ assert.match(directErrors[0], /Choose invoice photos or a PDF first/);
+ assert.match(directErrors[1], /Choose invoice photos or a PDF first/);
+ assert.match(directErrors[2], /invalid or unreadable file/i);
+});
+
+test('P0 adversarial concurrency: double Submit click runs once, and cancelling or selecting mid-processing aborts cleanly with zero stale rows', async t => {
+ const p = await setup(t);
+ await ingredient(p, 'Verified Cheese', '40', '10', '100');
+ const savedBefore = await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active')));
+ await p.click('#tabImport');
+
+ const validPng = Buffer.from(await p.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 24; c.height = 16;
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 24, 16);
+  return c.toDataURL('image/png').split(',')[1];
+ }), 'base64');
+
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'page1.png', mimeType: 'image/png', buffer: validPng });
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled);
+
+ // Intercept InvoiceExtract.extract with a controllable deferred promise to deterministically test double-click, cancel mid-flight, and re-select mid-flight.
+ await p.evaluate(() => {
+  window.__extractCalls = 0;
+  window.__aborts = 0;
+  window.__resolvers = [];
+  const orig = window.InvoiceExtract;
+  window.InvoiceExtract = Object.freeze({
+   validateSelection: orig.validateSelection,
+   verifySelection: orig.verifySelection,
+   extract: (files, opts = {}) => {
+    window.__extractCalls++;
+    return new Promise((resolve, reject) => {
+     opts.signal?.addEventListener('abort', () => {
+      window.__aborts++;
+      reject(new DOMException('Extraction cancelled', 'AbortError'));
+     }, { once: true });
+     window.__resolvers.push(resolve);
+    });
+   }
+  });
+ });
+
+ // 1. Double Submit click (even forcing onclick twice synchronously) only triggers ONE extract call.
+ await p.evaluate(() => {
+  const btn = document.querySelector('#extractInvoice');
+  btn.click();
+  btn.disabled = false;
+  btn.click();
+ });
+ assert.equal(await p.evaluate(() => window.__extractCalls), 1);
+ assert.equal(await p.isDisabled('#cancelExtraction'), false);
+
+ // 2. Cancel mid-processing aborts the in-flight extraction, yields 0 rows, 0 calculations, keeps verified selection intact.
+ await p.click('#cancelExtraction');
+ assert.equal(await p.evaluate(() => window.__aborts), 1);
+ assert.match(await p.textContent('#photoStatus'), /Extraction cancelled.*No prices calculated/);
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.locator('#invoiceBreakdown').isVisible(), false);
+ assert.equal(await p.isDisabled('#stageInvoice'), true);
+ assert.match(await p.textContent('#invoiceSelection'), /1\. page1\.png/);
+
+ // Resolve the aborted call's stale promise (no-op) and verify no stale rows appear.
+ await p.evaluate(() => window.__resolvers[0]({ text: 'Stale item 10 lb 99.00', pages: 1, method: 'test' }));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+
+ // 3. Start extraction again, then select an INVALID file mid-processing: aborts in-flight extraction, shows clear error, keeps page1.png intact, 0 rows.
+ await p.click('#extractInvoice');
+ assert.equal(await p.evaluate(() => window.__extractCalls), 2);
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'bad-mid.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not-jpeg') });
+ await p.waitForFunction(() => /Unsupported or unreadable image.*Previous selection kept/.test(document.querySelector('#photoStatus').textContent));
+ assert.equal(await p.evaluate(() => window.__aborts), 2);
+ await p.evaluate(() => window.__resolvers[1]({ text: 'Stale item 2 10 lb 88.00', pages: 1, method: 'test' }));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.locator('#invoiceBreakdown').isVisible(), false);
+ assert.match(await p.textContent('#invoiceSelection'), /1\. page1\.png/);
+
+ // 4. Start extraction again, then select a NEW valid file mid-processing: aborts in-flight extraction, switches to page2.png, 0 stale rows.
+ await p.click('#extractInvoice');
+ assert.equal(await p.evaluate(() => window.__extractCalls), 3);
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'page2.png', mimeType: 'image/png', buffer: validPng });
+ await p.waitForFunction(() => /1\. page2\.png/.test(document.querySelector('#invoiceSelection').textContent));
+ assert.equal(await p.evaluate(() => window.__aborts), 3);
+ await p.evaluate(() => window.__resolvers[2]({ text: 'Stale item 3 10 lb 77.00', pages: 1, method: 'test' }));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active'))), savedBefore);
+});

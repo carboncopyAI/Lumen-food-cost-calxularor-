@@ -485,6 +485,7 @@ function suggestFromText(){
  if(!result.rows.length)$('photoStatus').textContent='No readable purchase lines found. No prices calculated. Verify the original or enter actual invoice lines manually.';
 }
 async function setInvoiceSelection(files){
+ if(invoiceController)cancelInvoiceWork();
  const generation=++selectionGeneration;
  try{
   InvoiceExtract.validateSelection(files);
@@ -522,7 +523,7 @@ $('invoiceCamera').onchange=()=>{
  setInvoiceSelection([...invoiceFiles,...captured]);
 };
 $('clearInvoice').onclick=()=>resetPhotoDraft();
-$('cancelExtraction').onclick=()=>{cancelInvoiceWork();$('photoStatus').textContent='Extraction cancelled. No inventory was changed.'};
+$('cancelExtraction').onclick=()=>{cancelInvoiceWork();setPhotoStatus('Extraction cancelled. No prices calculated. No inventory was changed.',false)};
 $('suggestInvoice').onclick=()=>{if(invoiceController)cancelInvoiceWork();suggestFromText()};$('extractedText').oninput=()=>{if(invoiceController)cancelInvoiceWork();if(!$('extractedText').value.trim()){invoiceDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();}else refreshDraftStatus()};
 $('tryPackSample').onclick=()=>{
  if(!active.startsWith('demo-'))return;
@@ -533,6 +534,7 @@ $('tryPackSample').onclick=()=>{
 };
 $('addInvoiceDraft').onclick=()=>{if(invoiceDrafts.length>=100)return alert('Limit 100 draft lines per invoice.');invoiceDrafts.push({name:'',qty:'',unit:'lb',price:'',yield:100,source:'',approved:false});renderInvoiceDrafts()};
 $('extractInvoice').onclick=async()=>{
+ if(invoiceController)return;
  const files=invoiceFiles.slice();if(!files.length||verifyingSelection){renderInvoiceSelection();setPhotoStatus('Attach a valid invoice photo or PDF first. No prices calculated.',true);return;}
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new extraction?'))return;
  stopInvoiceCamera();resetPhotoDraft(true);const generation=++invoiceGeneration;const controller=new AbortController();invoiceController=controller;

@@ -21,11 +21,12 @@
     if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes)throw new Error('Choose photos totaling 60 MB or less.');
     return files;
   }
+  function assertReadableFile(file) {
+    if(!file||typeof file.arrayBuffer!=='function'||typeof file.slice!=='function')throw new Error('An invalid or unreadable file was provided. Choose a real invoice photo or PDF.');
+  }
   async function verifyPdfHeader(file,signal) {
-    check(signal);
-    const reader=typeof file.slice==='function'?file.slice(0,1024):file;
-    if(typeof reader?.arrayBuffer!=='function')throw new Error('Unsupported or unreadable PDF. Choose a valid PDF file.');
-    const bytes=new Uint8Array(await reader.arrayBuffer());
+    check(signal);assertReadableFile(file);
+    const bytes=new Uint8Array(await file.slice(0,1024).arrayBuffer());
     check(signal);
     let found=false;
     for(let i=0;i<=bytes.length-5;i++){
@@ -33,14 +34,26 @@
     }
     if(!found)throw new Error('Unsupported or unreadable PDF. Choose a valid PDF file.');
   }
+  async function verifyJpegComplete(file,signal) {
+    check(signal);assertReadableFile(file);
+    const head=new Uint8Array(await file.slice(0,4).arrayBuffer());
+    check(signal);
+    if(head.length>=2&&head[0]===0xff&&head[1]===0xd8){
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      check(signal);
+      let hasEoi=false;
+      for(let i=bytes.length-2;i>=2;i--){if(bytes[i]===0xff&&bytes[i+1]===0xd9){hasEoi=true;break;}}
+      if(!hasEoi)throw new Error('Truncated or incomplete JPEG image. Retake or re-export the photo.');
+    }
+  }
   async function verifySelection(input,{signal}={}) {
     const files=validateSelection(input);
     for(let i=0;i<files.length;i++){
       check(signal);
-      const file=files[i];
+      const file=files[i];assertReadableFile(file);
       if(isPdf(file)){await verifyPdfHeader(file,signal);continue;}
       let canvas;
-      try{canvas=await imageCanvas(file,signal);}
+      try{await verifyJpegComplete(file,signal);canvas=await imageCanvas(file,signal);}
       catch(e){if(e.name==='AbortError')throw e;throw new Error((files.length>1?'Photo '+(i+1)+' of '+files.length+': ':'')+e.message);}
       finally{if(canvas)canvas.width=canvas.height=1;}
     }
@@ -118,7 +131,7 @@
           photoLabel='Reading photo '+(i+1)+' of '+files.length;
           onProgress('Opening photo '+(i+1)+' of '+files.length+'…');
           let canvas;
-          try{canvas=await imageCanvas(files[i],signal);pages.push(await recognize(canvas));}
+          try{assertReadableFile(files[i]);await verifyJpegComplete(files[i],signal);canvas=await imageCanvas(files[i],signal);pages.push(await recognize(canvas));}
           catch(e){if(e.name==='AbortError')throw e;throw new Error('Photo '+(i+1)+' of '+files.length+': '+e.message);}
           finally{if(canvas)canvas.width=canvas.height=1;}
         }
