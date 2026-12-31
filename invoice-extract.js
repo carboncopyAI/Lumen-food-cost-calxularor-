@@ -1,6 +1,6 @@
 'use strict';
 (function () {
-  const MiB=1024*1024, maxPhotoBytes=24*MiB, maxBatchBytes=60*MiB, maxPages=5, maxSide=2200;
+  const MiB=1024*1024, maxPdfBytes=12*MiB, maxCsvBytes=500000, maxPhotoBytes=24*MiB, maxBatchBytes=60*MiB, maxPages=5, maxSide=2200;
   const isPdf=file=>file.type==='application/pdf'||/\.pdf$/i.test(file.name);
   const isPhoto=file=>/\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name)||/^image\/(?:png|jpeg|webp|heic|heif)(?:-sequence)?$/i.test(file.type);
   const isHeif=file=>/\.hei[cf]$/i.test(file.name)||/^image\/hei[cf](?:-sequence)?$/i.test(file.type);
@@ -15,6 +15,17 @@
     }
     if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes)throw new Error('Choose photos totaling 60 MB or less.');
     return files;
+  }
+  // Desktop document import: one PDF or one supplier CSV. Photo selection is unchanged.
+  const isCsv=file=>/\.csv$/i.test(file.name)||/^(?:text|application)\/(?:csv|x-csv)$/i.test(file.type)||(file.type==='application/vnd.ms-excel'&&/\.csv$/i.test(file.name));
+  function validateDocument(file) {
+    if(!file)throw new Error('Choose a PDF or CSV file first.');
+    const pdf=isPdf(file),csv=!pdf&&isCsv(file);
+    if(!pdf&&!csv)throw new Error('This file is not a PDF or CSV. Choose a supplier invoice PDF or a supplier CSV.');
+    if(!file.size)throw new Error('The selected '+(pdf?'PDF':'CSV')+' file is empty.');
+    if(pdf&&file.size>maxPdfBytes)throw new Error('Choose a PDF under 12 MB.');
+    if(csv&&file.size>maxCsvBytes)throw new Error('CSV must be under 500 KB.');
+    return pdf?'pdf':'csv';
   }
   const asset = name => new URL('vendor/'+name, document.baseURI).href;
   let tesseractReady;
@@ -173,5 +184,68 @@
       if(worker)try{await worker.terminate();}catch{}
     }
   }
-  window.InvoiceExtract={extract,validateSelection};
+  // Desktop PDF import: selectable text first; pages with little or no text are rendered and read by local OCR.
+  async function extractPdf(file,{signal,onProgress=()=>{}}={}) {
+    if(validateDocument(file)!=='pdf')throw new Error('Choose a PDF file.');
+    let worker=null,loadingTask=null,renderTask=null;
+    const abort=()=>{try{renderTask?.cancel();}catch{};if(worker)worker.terminate().catch(()=>{});if(loadingTask)loadingTask.destroy().catch(()=>{});};
+    signal?.addEventListener('abort',abort,{once:true});
+    async function recognize(canvas) {
+      check(signal);
+      if(!worker){
+        onProgress('Loading local English OCR engine…');
+        const tesseract=await loadTesseract();
+        check(signal);
+        worker=await tesseract.createWorker('eng',1,{workerPath:asset('tesseract/core/worker.min.js'),corePath:asset('tesseract/core'),langPath:asset('tesseract/lang'),workerBlobURL:false,cacheMethod:'write',
+          logger:m=>{if(!signal?.aborted&&m.status==='recognizing text')onProgress('Reading scanned PDF page… '+Math.round((m.progress||0)*100)+'%');}});
+        check(signal);
+      }
+      const result=await worker.recognize(canvas);check(signal);
+      return result.data.text||'';
+    }
+    try{
+      check(signal);
+      const bytes=new Uint8Array(await file.arrayBuffer());check(signal);
+      if(String.fromCharCode(...bytes.subarray(0,1024)).indexOf('%PDF-')<0)throw new Error('This file is not a readable PDF.');
+      onProgress('Opening PDF on this device…');
+      let pdfjs;
+      try{pdfjs=await import(asset('pdf/pdf.min.mjs'));}catch{throw new Error('The PDF reader is unavailable. Open the built version of the app.');}
+      check(signal);
+      pdfjs.GlobalWorkerOptions.workerSrc=asset('pdf/pdf.worker.min.mjs');
+      loadingTask=pdfjs.getDocument({data:bytes,isEvalSupported:false,enableXfa:false,
+        cMapUrl:asset('pdf/cmaps/'),cMapPacked:true,standardFontDataUrl:asset('pdf/standard_fonts/'),wasmUrl:asset('pdf/wasm/')});
+      let pdfDocument;
+      try{pdfDocument=await loadingTask.promise;}
+      catch(e){
+        check(signal);
+        if(e?.name==='PasswordException')throw new Error('This PDF is password-protected. Remove the password and try again.');
+        throw new Error('This file is not a readable PDF.');
+      }
+      check(signal);
+      if(pdfDocument.numPages>maxPages)throw new Error('This import supports up to 5 pages per PDF. Split longer invoices into smaller files.');
+      let usedOCR=false,usedText=false;const pages=[];
+      for(let i=1;i<=pdfDocument.numPages;i++){
+        check(signal);onProgress('Reading PDF page '+i+' of '+pdfDocument.numPages+'…');
+        const page=await pdfDocument.getPage(i);
+        try{
+          const content=await page.getTextContent();
+          let text=window.InvoiceCore.pdfLines(content.items);
+          if(text.replace(/\s/g,'').length<35){
+            usedOCR=true;
+            const base=page.getViewport({scale:1}),scale=Math.min(2.5,maxSide/Math.max(base.width,base.height));
+            const viewport=page.getViewport({scale}),{canvas,ctx}=scaledCanvas(viewport.width,viewport.height);
+            try{renderTask=page.render({canvas,canvasContext:ctx,viewport});await renderTask.promise;renderTask=null;check(signal);text=await recognize(canvas);}
+            finally{canvas.width=canvas.height=1;}
+          }else usedText=true;
+          pages.push(text);
+        }finally{page.cleanup();}
+      }
+      return {text:pages.join('\n\n'),pages:pages.length,scanned:usedOCR,method:usedOCR?(usedText?'PDF text + English OCR':'English scanned-PDF OCR'):'Selectable PDF text'};
+    }finally{
+      signal?.removeEventListener('abort',abort);
+      if(worker)try{await worker.terminate();}catch{}
+      if(loadingTask)try{await loadingTask.destroy();}catch{}
+    }
+  }
+  window.InvoiceExtract={extract,validateSelection,validateDocument,extractPdf};
 })();

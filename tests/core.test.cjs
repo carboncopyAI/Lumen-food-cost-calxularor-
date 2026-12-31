@@ -947,6 +947,35 @@ test('distributor table uses verified rightmost prices and keeps retail, fees an
 });
 
 
+test('positioned PDF text runs are assembled into visual rows', () => {
+ assert.equal(typeof InvoiceCore.pdfLines,'function');
+ assert.equal(InvoiceCore.pdfLines([
+  {str:'48.00',transform:[1,0,0,1,300,700],width:30},
+  {str:'Turkey breast',transform:[1,0,0,1,40,700.5],width:90},
+  {str:'10 lb',transform:[1,0,0,1,200,700],width:28},
+  {str:'SUBTOTAL 48.00',transform:[1,0,0,1,40,660],width:80},
+  {str:'  ',transform:[1,0,0,1,10,600],width:5}
+ ]),'Turkey breast 10 lb 48.00\nSUBTOTAL 48.00');
+});
+
+test('desktop document import validates PDF and CSV files with honest errors',()=>{
+ const context=vm.createContext({window:{},document:{},URL});
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const check=context.window.InvoiceExtract.validateDocument,MB=1024*1024;
+ assert.equal(typeof check,'function');
+ assert.equal(check({name:'invoice.pdf',type:'application/pdf',size:MB}),'pdf');
+ assert.equal(check({name:'supplier.CSV',type:'',size:200}),'csv');
+ assert.equal(check({name:'supplier.csv',type:'application/vnd.ms-excel',size:200}),'csv');
+ assert.throws(()=>check({name:'empty.pdf',type:'application/pdf',size:0}),/empty/);
+ assert.throws(()=>check({name:'empty.csv',type:'text/csv',size:0}),/empty/);
+ assert.throws(()=>check({name:'invoice.pdf',type:'application/pdf',size:12*MB+1}),/under 12 MB/);
+ assert.throws(()=>check({name:'big.csv',type:'text/csv',size:500001}),/under 500 KB/);
+ assert.throws(()=>check({name:'photo.png',type:'image/png',size:100}),/not a PDF or CSV/);
+ assert.throws(()=>check(null),/Choose/);
+ // Photo selection still rejects PDFs.
+ assert.throws(()=>context.window.InvoiceExtract.validateSelection({name:'invoice.pdf',type:'application/pdf',size:MB}),/Choose JPEG/);
+});
+
 test('fuel, energy and delivery surcharges are not read as ingredients on any text parser path',()=>{
  const charges=[
   'Fuel surcharge 1 each 3.50','FUEL SURCHG 1 each 3.50','Fuel Chg 1 each 3.50','Fuel Chg 3.50',
