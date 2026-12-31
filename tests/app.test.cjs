@@ -957,3 +957,30 @@ test('phone import starts with camera and PDF and hides secondary tools',async t
  await moreOptions(p);
  for(const id of ['invoicePhoto','invoiceCSV','extractedText'])assert.equal(await p.locator('#'+id).isVisible(),true);
 });
+
+test('a failed or unreadable scan opens More options so manual invoice entry is reachable',async t=>{
+ const p=await setup(t);
+ await p.setViewportSize({width:390,height:844});
+ await p.click('#tabImport');
+ await p.locator('#invoicePhoto').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:60000});
+ assert.match(await p.textContent('#photoStatus'),/No prices calculated/);
+ assert.equal(await p.locator('#moreImport').evaluate(el=>el.open),true);
+ assert.equal(await p.locator('#extractedText').isVisible(),true);
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+
+ await p.click('#clearInvoice');
+ const blank=Buffer.from(await p.evaluate(()=>{
+  const c=document.createElement('canvas'); c.width=400; c.height=200;
+  const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,400,200);
+  return c.toDataURL('image/jpeg').split(',')[1];
+ }),'base64');
+ await p.locator('#invoiceCamera').setInputFiles({name:'blank.jpg',mimeType:'image/jpeg',buffer:blank});
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
+ assert.match(await p.textContent('#photoStatus'),/no readable purchase lines.*No prices calculated/);
+ assert.equal(await p.locator('#moreImport').evaluate(el=>el.open),true);
+ assert.equal(await p.locator('#extractedText').isVisible(),true);
+ assert.equal(await p.locator('#pendingRows .list').count(),0);
+});
