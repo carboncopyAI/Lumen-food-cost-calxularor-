@@ -143,5 +143,26 @@
     }
     return {rows,skipped:skipped.slice(0,100),skippedCount:skipped.length,truncated};
   }
-  return {canonicalUnit,valid,suggestions,compatible,matchIngredient,validSku,supplierKey,skuKey,refs,hasRef};
+  // Reassemble positioned PDF glyph runs by baseline. This preserves visual columns
+  // better than blindly concatenating all PDF text runs in stream order.
+  function pdfLines(items) {
+    const groups=[];
+    for(const item of items||[]) {
+      if(typeof item.str!=='string'||!item.str.trim()||!Array.isArray(item.transform))continue;
+      const x=item.transform[4],y=item.transform[5],width=item.width||0;
+      if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+      let group=groups.find(g=>Math.abs(g.y-y)<2);
+      if(!group){group={y,parts:[]};groups.push(group);}
+      group.parts.push({x,width,str:item.str});
+    }
+    return groups.sort((a,b)=>b.y-a.y).map(g=>{
+      let line='',end=null;
+      for(const p of g.parts.sort((a,b)=>a.x-b.x)){
+        if(end!==null && p.x-end>1.2 && !/\s$/.test(line)&&!/^\s/.test(p.str))line+=' ';
+        line+=p.str;end=p.x+p.width;
+      }
+      return line.trim();
+    }).filter(Boolean).join('\n');
+  }
+  return {canonicalUnit,valid,suggestions,pdfLines,compatible,matchIngredient,validSku,supplierKey,skuKey,refs,hasRef};
 });

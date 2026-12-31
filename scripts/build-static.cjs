@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const {textPdf}=require('./invoice-fixtures.cjs');
 const root = path.resolve(__dirname, '..');
 const dist = path.join(root,'dist');
 const pkgRoot = name => path.dirname(require.resolve(name+'/package.json',{paths:[root]}));
@@ -15,7 +16,11 @@ fs.mkdirSync(dist,{recursive:true});
 for(const file of ['index.html','invoice-core.js','invoice-extract.js','history-core.js','report-core.js','review-core.js','LICENSE','THIRD_PARTY_NOTICES.md','examples/supplier-template.csv']){
   put(path.join(root,file),file);
 }
-const tess=pkgRoot('tesseract.js'),core=pkgRoot('tesseract.js-core');
+fs.writeFileSync(path.join(dist,'examples/sample-invoice.pdf'),textPdf());
+const pdf=pkgRoot('pdfjs-dist'),tess=pkgRoot('tesseract.js'),core=pkgRoot('tesseract.js-core');
+for(const file of ['pdf.min.mjs','pdf.worker.min.mjs'])put(path.join(pdf,'build',file),'vendor/pdf/'+file);
+for(const dir of ['cmaps','standard_fonts','wasm'])put(path.join(pdf,dir),'vendor/pdf/'+dir);
+put(path.join(pdf,'LICENSE'),'vendor/pdf/LICENSE');
 for(const file of ['tesseract.min.js','worker.min.js','tesseract.min.js.LICENSE.txt','worker.min.js.LICENSE.txt']){
  const source=path.join(tess,'dist',file);if(fs.existsSync(source))put(source,'vendor/tesseract/'+(file.startsWith('worker.min.js')?'core/':'')+file);
 }
@@ -42,4 +47,4 @@ try{
  fs.writeFileSync(path.join(langDir,'eng.traineddata.gz'),zlib.gzipSync(fs.readFileSync(local)));
  console.warn('Using explicit local developer tessdata.');
 }
-console.log('Static app and same-origin OCR assets built in dist/');
+console.log('Static app and same-origin PDF/OCR assets built in dist/');

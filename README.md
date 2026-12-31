@@ -84,13 +84,13 @@ Avoid importing concurrently in multiple tabs.
 
 ## Invoice import preview
 
-1. Open **Import & Scan**, then choose up to five photos of the same invoice in page order, or one PDF. On iPhone, choose Photo Library and select the pictures together.
-   A synthetic downloadable PDF is linked in the importer.
-2. Select **Extract invoice locally** or paste text manually.
-3. Inspect the extracted text and suggestions. Edit ingredient names, bulk
+1. Open **Import & Scan**. On a phone, tap **Take photo** to use the live camera, or **Upload photo** to choose up to five photos of the same invoice in page order (on iPhone, choose Photo Library and select the pictures together).
+2. Tap **Submit** to read the selected photos on this device.
+3. On a computer (a window wider than 720 px whose main pointer is a mouse or trackpad), **Import PDF or CSV** reads one supplier invoice PDF or one supplier CSV. Phones and touch devices keep the camera-and-upload bar only. Synthetic sample PDF and CSV files are linked beside that button.
+4. Inspect the suggestions. Edit ingredient names, bulk
    quantities, units, line totals in USD, and usable yields. Check only verified
    lines; add missing items manually.
-4. Send checked lines to inventory review, verify matches, and confirm the
+5. Send checked lines to inventory review, verify matches, and confirm the
    final update. No inventory changes occur before this approval.
 
 The parser recognizes clear lines such as `Turkey breast 10 lb 48.00` and
@@ -100,7 +100,7 @@ Explicitly labeled case/pack lines are also supported:
 - `Sub rolls 2 cases 24 each 36.00` (48 rolls).
 - `SKU TRK-10 | Turkey breast 2 cases 2 x 5 lb 100.00` (20 lb total).
 
-Try **Try supplier case sample** for synthetic data. Enter a supplier name and an optional
+The desktop sample invoice PDF and sample supplier CSV contain synthetic data. Enter a supplier name and an optional
 SKU (tag the line as above, or enter it in the editable suggestion). During final review,
 select **Remember verified supplier SKU** only for a verified match. Later imports can
 match the same exact code within that supplier and workspace, even if descriptions change.
@@ -115,7 +115,9 @@ are not guessed. This is a generic explicit-layout parser, not a verified parser
 specific real suppliers.  A common OCR lookalike (1b for lb) is flagged as a possible correction, with the original text visible and the line unchecked. Invoices vary; expect some missing or incorrect OCR
 suggestions and always compare with the original document. Yield defaults to 100%.
 
-Limits: one PDF up to 12 MB and 5 pages, or up to 5 JPEG, PNG, WebP or HEIC/HEIF photos (24 MB each, 60 MB combined). HEIC/HEIF depends on the browser’s native image decoder; if it fails, use a cropped screenshot or JPEG. Photos are processed sequentially, in selection order, with one OCR worker. Avoid overlapping photos and review duplicate/missing lines. English OCR only. Scanned PDF pages with little selectable text fall back to OCR; mixed text/image pages may need a separate screenshot/photo. Large images are downscaled before OCR.
+Desktop PDF/CSV import puts its lines into the same unchecked invoice items as a photo scan. Nothing reaches inventory until lines are checked and approved, and the same quantity, price, case-size, matching and duplicate checks apply. CSV rows keep the supplier CSV barcode matching, so a name/barcode conflict still needs an explicit match choice, and a blank CSV yield keeps the saved yield of a matched ingredient. A CSV is limited to 500 KB and 100 lines. Import errors (an empty file, a file that is not a PDF or CSV, a file named .pdf that is not a readable PDF, a password-protected PDF, a CSV with missing or wrong columns, or a scanned PDF with no text layer that OCR cannot read) are shown beside the button, and earlier invoice items are kept.
+
+Limits: on a computer, one PDF up to 12 MB and 5 pages; up to 5 JPEG, PNG, WebP or HEIC/HEIF photos (24 MB each, 60 MB combined). HEIC/HEIF depends on the browser’s native image decoder; if it fails, use a cropped screenshot or JPEG. Photos are processed sequentially, in selection order, with one OCR worker. Avoid overlapping photos and review duplicate/missing lines. English OCR only. Scanned PDF pages with little selectable text fall back to OCR; mixed text/image pages may need a separate screenshot/photo. Large images are downscaled before OCR.
 The first OCR use downloads same-origin engine/model assets; recognition
 happens on-device. No invoice, extracted text, or photo is sent to a server.
 Raw invoice data and drafts are not saved; changing workspaces clears them.

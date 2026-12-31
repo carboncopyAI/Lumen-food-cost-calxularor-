@@ -20,6 +20,9 @@
  body.menuOpen nav button,body.menuOpen .tools button{text-align:left}
 }
 #invoiceSelection{display:none}
+#desktopInvoiceImport{display:none;margin-top:14px;padding-top:12px;border-top:1px solid #3c505b}
+@media screen and (min-width:721px) and (pointer:fine){#desktopInvoiceImport{display:block}}
+#desktopImportStatus:empty{margin:0}
 #extractInvoice{flex:1;min-height:48px}
 #importView:has(#invoiceDrafts .list) #extractInvoice,#importView:has(#cancelExtraction:enabled) .photoActions{display:none}
 #importView:has(#invoiceSelection.selected) #startInvoiceCamera{background:transparent;color:#a5e9d2;font-size:14px;min-height:36px}
@@ -51,6 +54,12 @@
 <p id="invoiceSelection" class="muted small" aria-live="polite">No invoice selected. No prices have been read.</p>
 <img id="invoicePreview" class="hidden" alt="Most recently selected invoice photo" style="max-width:100%;max-height:240px;object-fit:contain;border-radius:10px">
 <div class="row" style="margin-top:12px"><button id="extractInvoice" disabled>Submit</button><button id="cancelExtraction" class="secondary" disabled>Cancel scan</button><button id="clearInvoice" class="secondary">Start over</button></div>
+<div id="desktopInvoiceImport">
+<p class="muted small" style="margin-bottom:8px">On a computer, you can import a supplier invoice PDF or a supplier CSV instead. Imported lines appear below as unchecked items and nothing changes until you check and approve them.</p>
+<div class="row"><button type="button" id="importInvoiceFile" class="secondary">Import PDF or CSV</button><a href="examples/sample-invoice.pdf" download style="color:#a4ebd5" class="small">Sample invoice (PDF)</a><a href="examples/supplier-template.csv" download style="color:#a4ebd5" class="small">Sample supplier CSV</a></div>
+<p class="muted small">PDF: up to 5 pages and 12 MB, with selectable text or scanned pages read by local OCR. CSV columns: name, price, quantity, unit; optional yield and barcode. Price is the total purchase cost and quantity is the purchased amount. Files stay on this device.</p>
+<p id="desktopImportStatus" class="error small" role="status" aria-live="polite"></p>
+</div>
 <div id="reviewSection">
 <h2 style="margin-top:16px">Invoice items</h2><p id="draftStatus" class="muted" role="status">No suggestions yet.</p><div id="invoiceBreakdown" class="metric hidden" aria-live="polite"></div><p class="muted small">Tap an item to edit. Check the items to add to Ingredients.</p><div id="invoiceDrafts"></div>
 <details id="skippedInvoice" class="hidden"><summary>Unread lines · check the photo</summary><pre id="skippedText" style="white-space:pre-wrap;overflow-wrap:anywhere" class="muted small"></pre></details>
@@ -74,6 +83,7 @@
 <button id="suggestInvoice"></button><button id="addInvoiceDraft"></button>
 <div id="demoScanTools"><button id="tryPackSample"></button></div>
 <input type="file" id="invoiceCSV"><button id="sampleCSV"></button>
+<input type="file" id="desktopInvoiceFile" accept=".pdf,application/pdf,.csv,text/csv" tabindex="-1">
 </div><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script>
 (()=>{'use strict';
 // Storage may be blocked when opened in an embedded iOS document preview.
@@ -254,7 +264,7 @@ $('printReport').onclick=()=>{
 };
 // Import review; no automated price modifications without approval.
 let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
-function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
+function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;desktopImportGeneration++;pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 // Strict CSV field grammar: quotes only at field boundaries and doubled quotes
 // inside quoted fields. Preserve embedded commas/newlines and leading-zero codes.
 function csvRows(text){
@@ -425,6 +435,7 @@ function renderDemoScan(){const demo=active.startsWith('demo-');$('demoScanNotic
 function onlyNewIngredients(selected){
  const supplier=$('invoiceSupplier').value.trim().slice(0,80);
  return selected.every(row=>{
+  if(row.csv){const m=InvoiceReview.matchCSV(row,db.inventory);return !m.id&&!m.unresolved&&m.reason.startsWith('No saved match');}
   const match=InvoiceCore.matchIngredient(row,db.inventory,supplier);
   return !match.id&&match.reason.startsWith('No saved match')&&!(supplier&&row.sku);
  });
@@ -488,7 +499,7 @@ function renderInvoiceDrafts(){
    input.oninput=()=>{row[key]=input.value;if(key==='yield')row.yieldEdited=true;row.approved=false;check.checked=false;updateLine();refreshDraftStatus()};input.onchange=input.oninput;wrap.append(lab,input);g.append(wrap);
   };
   field('name','Ingredient name','text');field('sku','Supplier SKU (optional)','text');field('qty','Purchased quantity','number');field('unit','Unit','select');field('price','Total purchase price ($)','number');field('yield','Usable yield (%)','number');
-  edit.append(g);if(row.source)edit.append(element('p','Read from photo: '+row.source));
+  edit.append(g);if(row.source)edit.append(element('p',(row.csv?'Read from CSV: ':row.pdf?'Read from PDF: ':'Read from photo: ')+row.source));
   edit.append(action('Remove item',()=>{invoiceDrafts.splice(index,1);renderInvoiceDrafts()},'danger'));
   item.append(heading);if(row.warning){const warning=element('p',row.warning);warning.className='error';item.append(warning)}host.append(item);
  });
@@ -588,7 +599,7 @@ $('invoicePhoto').onchange=()=>{
  try{return setInvoiceSelection([...invoiceFiles,...files]);}
  catch(e){$('photoStatus').textContent=e.message+(invoiceFiles.length?' Previous selection kept. Tap Start over to clear the invoice.':' No prices calculated.');}
 };
-$('clearInvoice').onclick=()=>resetPhotoDraft();
+$('clearInvoice').onclick=()=>{desktopImportGeneration++;resetPhotoDraft();$('desktopImportStatus').textContent='';};
 $('cancelExtraction').onclick=()=>{cancelInvoiceWork();$('photoStatus').textContent='Extraction cancelled. No inventory was changed.'};
 $('suggestInvoice').onclick=()=>{if(invoiceController)cancelInvoiceWork();suggestFromText()};$('extractedText').oninput=()=>{if(invoiceController)cancelInvoiceWork();if(!$('extractedText').value.trim()){invoiceDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();}else refreshDraftStatus()};
 $('tryPackSample').onclick=()=>{
@@ -618,15 +629,80 @@ async function scanInvoice(){
  }catch(e){if(generation===invoiceGeneration){$('photoStatus').textContent=e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' No prices calculated. Start over and retake the photo.';}}
  finally{if(generation===invoiceGeneration){invoiceController=null;$('extractInvoice').disabled=false;$('cancelExtraction').disabled=true;refreshDraftStatus()}}
 };
+// Desktop PDF/CSV import. Lines become the same unchecked invoice rows as a photo scan.
+let desktopImportGeneration=0;
+function desktopImportError(message){
+ let base=String(message||'The file could not be read.').trim().replace(/\s*Nothing was imported\.?$/,'');
+ if(!/[.!?]$/.test(base))base+='.';
+ $('desktopImportStatus').textContent=base+' Nothing was imported.'+(invoiceDrafts.length?' Previous invoice items kept.':'');
+}
+function csvInvoiceRows(text){
+ const rows=parsedCSV(text);
+ if(rows.length>100)throw Error('Limit 100 lines per invoice import.');
+ return rows.map(r=>({name:r.name,qty:r.qty,unit:r.unit,price:r.price,yield:r.yield,yieldEdited:r.yieldEdited,barcode:r.barcode,csv:true,sku:'',
+  source:[r.name,r.qty,r.unit,r.price].join(' ')+(r.barcode?' · barcode '+r.barcode:''),warning:'',approved:false}));
+}
+$('importInvoiceFile').onclick=()=>{
+ if(invoiceController||$('desktopInvoiceFile').dataset.busy==='1')return;
+ $('desktopImportStatus').textContent='';
+ $('desktopInvoiceFile').click();
+};
+$('desktopInvoiceFile').addEventListener('cancel',()=>{if($('desktopInvoiceFile').dataset.busy!=='1')$('desktopImportStatus').textContent='No file chosen. Nothing was imported.';});
+$('desktopInvoiceFile').onchange=async()=>{
+ const input=$('desktopInvoiceFile'),file=input.files&&input.files[0];
+ input.value='';
+ if(!file){$('desktopImportStatus').textContent='No file chosen. Nothing was imported.';return;}
+ const ticket=++desktopImportGeneration;
+ input.dataset.busy='1';
+ try{
+  const kind=InvoiceExtract.validateDocument(file);
+  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked invoice items with this imported file?')){$('desktopImportStatus').textContent='Import cancelled. Previous invoice items kept.';return;}
+  let rows,text,message,parsed=null;
+  if(kind==='csv'){
+   const bytes=new Uint8Array(await file.arrayBuffer());
+   if(ticket!==desktopImportGeneration)return;
+   try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('This CSV is not UTF-8 text. Save it as CSV UTF-8 and try again.');}
+   if(text.includes('\u0000')||text.startsWith('%PDF'))throw Error('This file is named .csv but is not CSV text.');
+   rows=csvInvoiceRows(text);
+   message=rows.length+' items read from CSV '+file.name+'. Check the amounts against the file.';
+  }else{
+   $('photoStatus').textContent='Opening PDF on this device…';
+   const result=await InvoiceExtract.extractPdf(file,{onProgress:m=>{if(ticket===desktopImportGeneration)$('photoStatus').textContent=m}});
+   if(ticket!==desktopImportGeneration)return;
+   text=result.text.slice(0,200000);
+   parsed=InvoiceCore.suggestions(text);
+   rows=parsed.rows.map(r=>({...r,pdf:true,approved:false}));
+   if(!rows.length){
+    if(result.scanned)throw Error('This PDF has no text layer (it looks scanned), and OCR found no readable purchase lines.');
+    throw Error('The PDF text was read, but no readable purchase lines were found. Check that it lists item rows with quantities, units and prices.');
+   }
+   message=(result.scanned?'This PDF has no text layer, so its pages were read with local OCR. ':'Selectable PDF text. ')+rows.length+' items found in '+file.name+'. Check the amounts against the PDF.';
+  }
+  if(ticket!==desktopImportGeneration)return;
+  resetPhotoDraft();
+  $('extractedText').value=text;draftText=text;
+  invoiceDrafts=rows;
+  if(parsed){unmatchedCount=parsed.skippedCount;draftTruncated=parsed.truncated||text.length>=200000;$('skippedText').textContent=parsed.skipped.join('\n');$('skippedInvoice').classList.toggle('hidden',!parsed.skipped.length);}
+  renderInvoiceDrafts();
+  $('photoStatus').textContent=message;
+  $('desktopImportStatus').textContent='';
+ }catch(e){
+  if(ticket!==desktopImportGeneration)return;
+  desktopImportError(e&&e.message);
+  if(!invoiceDrafts.length)$('photoStatus').textContent='';
+ }finally{
+  if(ticket===desktopImportGeneration)input.dataset.busy='0';
+ }
+};
 $('stageInvoice').onclick=()=>{
  const selected=invoiceDrafts.filter(x=>x.approved);if(invoiceController||$('extractedText').value!==draftText||!selected.length||selected.some(x=>!InvoiceCore.valid(x)||(x.sku&&!InvoiceCore.validSku(x.sku))))return;
  const direct=onlyNewIngredients(selected);
  const supplier=$('invoiceSupplier').value.trim().slice(0,80);
  const proposed=selected.map(x=>{
-   const name=String(x.name).trim(),match=InvoiceCore.matchIngredient(x,db.inventory,supplier);
-   const unresolved=!match.id&&!match.reason.startsWith('No saved match');
+   const name=String(x.name).trim(),match=x.csv?InvoiceReview.matchCSV(x,db.inventory):InvoiceCore.matchIngredient(x,db.inventory,supplier);
+   const unresolved=x.csv?!!match.unresolved:(!match.id&&!match.reason.startsWith('No saved match'));
    return {id:uid(),name,price:Number(x.price),qty:Number(x.qty),unit:InvoiceCore.canonicalUnit(x.unit),
-     yield:Number(x.yield),yieldEdited:!!x.yieldEdited,barcode:'',invoice:true,supplier,
+     yield:Number(x.yield),yieldEdited:!!x.yieldEdited,barcode:x.csv?String(x.barcode||''):'',invoice:!x.csv,...(x.csv?{csv:true}:{}),supplier,
      sku:InvoiceCore.skuKey(x.sku),matchReason:match.reason,unresolved,remember:false,existingId:match.id,approved:true};
  });
  if(direct){

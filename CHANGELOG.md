@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — desktop PDF/CSV invoice import
+
+- Restore a desktop-only **Import PDF or CSV** control in Import & Scan, on top of the one-bar camera layout. It appears only on windows wider than 720 px with a fine pointer; phones and touch devices keep the camera and upload bar unchanged.
+- Imported PDF and CSV lines become the same unchecked invoice items as a photo scan and still require checking and approval. CSV rows keep supplier CSV barcode matching, saved-yield retention and duplicate-barcode checks.
+- Restore selectable PDF text extraction and local OCR for scanned PDF pages, using the previously pinned pdfjs-dist 5.6.205 (no new dependency). Ship the synthetic sample invoice PDF again, beside the sample supplier CSV.
+- Report empty files, non-PDF/CSV files, unreadable or password-protected PDFs, CSV column errors and scanned PDFs with no text layer that OCR cannot read, without discarding earlier invoice items.
+- Photo selection still accepts photos only; a PDF chosen as a photo is still rejected.
+- Update the README: the one-bar camera flow uses Take photo, Upload photo and Submit, and PDF/CSV import is desktop-only. The earlier note about opening More options no longer applies, because that panel was removed.
+
 ## Unreleased — invoice scan recovery
 
 - After a failed scan or a scan with no readable purchase lines, open More options so pasted text and manual invoice lines stay reachable.
