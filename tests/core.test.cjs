@@ -945,3 +945,35 @@ test('distributor table uses verified rightmost prices and keeps retail, fees an
  assert.equal(InvoiceCore.valid(report.rows[2]),false);
  assert.equal(report.rows[2].printedRate,10.75);
 });
+
+
+test('fuel, energy and delivery surcharges are not read as ingredients on any text parser path',()=>{
+ const charges=[
+  'Fuel surcharge 1 each 3.50','FUEL SURCHG 1 each 3.50','Fuel Chg 1 each 3.50','Fuel Chg 3.50',
+  'Delivery/fuel fee 1 each 5.00','Energy surcharge 1 each 2.00','Surcharge - fuel 1 each 3.50',
+  'Fuel Surcharge 2 cases 1 each 3.00 6.00','Fuel surcharge 1 ea 3.50 3.50','SKU FUEL-1 | Fuel surcharge 1 each 3.50',
+  'FUEL SURCHARGE: 3.50','Delivery fee 1 each 4.00','Energy charge 1 each 2.25'
+ ];
+ for(const line of charges){
+  const r=InvoiceCore.suggestions('Turkey breast 10 lb 48.00\n'+line+'\nSUBTOTAL 48.00');
+  assert.deepEqual(r.rows.map(x=>x.name),['Turkey breast'],line);
+ }
+ // Distributor table path already excluded fuel charges; keep it that way.
+ const table=InvoiceCore.suggestions('000000000101 555001 3 EA 1 17.97 SAMPLE APPLES 5.99 40.0 3.50 10.50\n000000000105 555005 1 EA 1 .00 FUEL SURCHARGE 12.50 12.50');
+ assert.deepEqual(table.rows.map(x=>x.name),['SAMPLE APPLES']);
+});
+
+test('real ingredients whose names loosely contain fuel, energy, delivery or charge words are kept',()=>{
+ const keep=['Fuel 1 gal 3.50','Sterno fuel 24 each 36.00','Energy drink 12 each 18.00','Energy bars 6 each 9.00',
+  'Delivery bags 100 each 12.00','Fuel pellets 1 lb 5.00','Coffee 2 lb 20.00','Charge card sleeves 1 each 2.00'];
+ for(const line of keep){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+ }
+});
+
+test('supplier CSV rows that are fuel or delivery surcharges are left out, other rows kept',()=>{
+ const {engine}=setup();
+ const rows=engine.parsedCSV('name,price,quantity,unit\nTurkey breast,48,10,lb\nFuel surcharge,3.50,1,each\nFUEL SURCHG,3.50,1,each\nDelivery/fuel fee,5,1,each\nSterno fuel,36,24,each\nEnergy drink,18,12,each\n');
+ assert.equal(rows.map(r=>r.name).join('|'),'Turkey breast|Sterno fuel|Energy drink');
+});
