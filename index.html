@@ -2,45 +2,60 @@
 :root{font-family:system-ui;background:#0b151d;color:#edf6f4}*{box-sizing:border-box}body{margin:0}header,main{max-width:1040px;margin:auto;padding:20px}header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;border-bottom:1px solid #36505a}.brand{color:#a4ebd5;font-weight:850;letter-spacing:.06em}nav{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px}button{border:0;border-radius:10px;background:#a5e9d2;color:#10271e;font-weight:750;padding:11px 15px;cursor:pointer}.secondary{background:#2a404a;color:#e6f4f2}.danger{background:#583037;color:#fff}.active{outline:2px solid #d4fff1}h1{margin:0 0 8px}h2{font-size:1.2rem;margin:0 0 16px}p{color:#b4cbd2;margin:5px 0 14px}.card{background:#182934;border:1px solid #3a525e;border-radius:16px;padding:18px;margin-bottom:15px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}label{display:block;font-size:.85rem;color:#bed2d9;margin:0 0 5px}input,select,textarea{width:100%;padding:11px;background:#0c1a23;color:#fff;border:1px solid #4a636d;border-radius:8px;font:inherit;min-width:0}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.between{justify-content:space-between}.hidden{display:none}.list{border-top:1px solid #3c505b;padding:13px 0}.strong{font-weight:800}.muted{color:#b4cbd2;font-size:.88rem}.highlight{color:#9de8ce;font-weight:800;font-size:1.4rem}.recipeRow{display:grid;grid-template-columns:minmax(135px,2fr) minmax(85px,1fr) minmax(100px,1fr) auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid #3c505b}.recipeRow button{padding:10px}.metric{background:#0e1d26;padding:14px;border-radius:12px}.error{color:#ffd4b7}.small{font-size:.8rem}.tools{display:flex;gap:8px;flex-wrap:wrap}.tools button{padding:7px 10px;font-size:.85rem}.total{font-variant-numeric:tabular-nums}@media(max-width:650px){.recipeRow{grid-template-columns:1fr 1fr}.recipeRow>div:first-child{grid-column:span 2}}@media print{nav,button,#invView,.edit{display:none!important}body{background:white;color:black}.card{background:white;color:black}}
 .report-record{border-top:1px solid #3c505b;padding:14px 0;break-inside:avoid}.report-record h3{font-size:1.05rem;margin:0 0 8px;overflow-wrap:anywhere}.report-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px 14px;margin:0}.report-fields dt{font-size:.78rem;color:#b4cbd2}.report-fields dd{font-size:.95rem;margin:3px 0 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.report-fields .important dd{font-weight:750}.report-controls button:disabled{opacity:.45;cursor:not-allowed}@media(max-width:420px){.report-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media print{body.reports-active header,body.reports-active nav,body.reports-active main>section:not(#reportsView),body.reports-active .report-controls,body.reports-active main>.small{display:none!important}body.reports-active main{max-width:none;padding:0}body.reports-active #reportPage{margin:0;padding:0;border:0;background:white;color:#111}body.reports-active #reportPage p,body.reports-active .report-fields dt{color:#333}body.reports-active .report-record{border-color:#bbb;padding:9px 0}body.reports-active .report-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 12px}body.reports-active .report-fields dd{font-size:10pt}body.reports-active .report-record h3{font-size:12pt}}
-.camera-pick{position:relative;display:inline-flex;align-items:center;background:#a5e9d2;color:#10271e;font-weight:750;padding:11px 15px;border-radius:10px;font-size:inherit;margin:0;overflow:hidden;cursor:pointer}.camera-pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0}.camera-pick:focus-within{outline:2px solid #d4fff1;outline-offset:3px}
-.invoiceActions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.invoiceActions label{flex-direction:column;justify-content:center;gap:9px;min-height:105px;padding:10px}
-.invoiceActions label:last-child{background:#253e42;color:#e0fff4}
-.invoiceActions svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
-#moreImport>summary{cursor:pointer;font-weight:650;padding:16px 0}
+#mobileMenu,#invoicePhoto{display:none}
+.photoActions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.photoActions button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:52px;font-size:15px;padding:8px 4px}
+#invoiceCameraPanel.hidden~.photoActions #captureInvoiceFrame,#invoiceCameraPanel.hidden~#stopInvoiceCamera{display:none}
+#stopInvoiceCamera{margin-top:8px}
+@media(max-width:370px){.photoActions svg{display:none}}
+#startInvoiceCamera:disabled,#extractInvoice:disabled{display:none}
+#invoiceVideo{max-height:55vh;object-fit:contain}
+#invoiceSelection,#photoStatus{overflow-wrap:anywhere}
+@media screen and (max-width:720px){
+ #mobileMenu{display:block;width:100%;text-align:left;margin:0}
+ header,main{padding:12px}
+ header .muted{display:none}
+ body:not(.menuOpen) header .tools,body:not(.menuOpen) main nav{display:none}
+ body.menuOpen nav,body.menuOpen .tools{display:grid;width:100%;grid-template-columns:1fr}
+ body.menuOpen nav button,body.menuOpen .tools button{text-align:left}
+}
+#invoiceSelection{display:none}
+#extractInvoice{flex:1;min-height:48px}
+#importView:has(#invoiceDrafts .list) #extractInvoice,#importView:has(#cancelExtraction:enabled) .photoActions{display:none}
+#importView:has(#invoiceSelection.selected) #startInvoiceCamera{background:transparent;color:#a5e9d2;font-size:14px;min-height:36px}
+#invoicePreview{display:block;margin:auto}
+#invoicePreview.hidden{display:none}
+.purchase{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;align-items:start}
+.purchase input[type=checkbox]{width:21px!important;height:21px;accent-color:#a5e9d2}
+.purchase summary{display:flex;justify-content:space-between;gap:8px;cursor:pointer;padding:4px 0}
+.purchase summary span>*{display:block;overflow-wrap:anywhere}
+.purchase summary>strong{color:#a5e9d2}
+.purchase summary::-webkit-details-marker{display:none}
+#invoiceBreakdown p{margin:4px 0}
+#invoiceDrafts .list{padding:10px 0}
 #extractInvoice:disabled,#cancelExtraction:disabled,#invoiceSelection:not(.selected),#invoiceSelection:not(.selected)~.row #clearInvoice:not(.hasDraft),#reviewSection:has(#invoiceDrafts:empty):has(#skippedInvoice.hidden),#pendingCard:has(#pendingRows:empty):has(#importStatus:empty){display:none}
-#photoStatus:empty{margin:0}
-</style><header><div><div class="brand">◈ LUMEN LABS · COST ENGINE</div><div class="muted">Inventory → Menu items → Cost per serving</div></div><div class="tools"><select id="profile" aria-label="Saved workspace" style="width:auto;max-width:190px"></select><button class="secondary" id="newProfile">+ Workspace</button><button class="secondary" id="demoProfile">Try demo kitchen</button><button class="secondary" id="export">Export backup</button><button class="secondary" id="import">Import backup</button><input type="file" id="file" accept=".json" class="hidden"></div></header><main><nav><button id="tabInv" class="active">1 · Inventory</button><button id="tabMenu" class="secondary">2 · Menu Items</button><button id="tabImport" class="secondary">3 · Import & Scan</button><button id="tabWatch" class="secondary">4 · Price watch</button><button id="tabReports" class="secondary">5 · Reports</button></nav><section id="invView"><div class="card row between"><div><h1>Inventory</h1><p>Enter bulk prices once. Every recipe updates automatically.</p></div><button id="newInv">+ Add ingredient</button></div><div id="invForm" class="card hidden edit"><h2 id="invFormTitle">Add ingredient</h2><div class="grid"><div><label>Ingredient name</label><input id="iName" placeholder="Turkey breast"></div><div><label>Bulk purchase price ($)</label><input id="iPrice" type="number" min="0" step="any" placeholder="48"></div><div><label>Amount purchased</label><input id="iQty" type="number" min="0" step="any" placeholder="10"></div><div><label>Purchase unit</label><select id="iUnit"></select></div><div><label>Usable yield (%)</label><input id="iYield" type="number" min="1" max="100" value="100"><div class="muted small">Reduce for trimming or waste.</div></div></div><p id="unitPreview"></p><div class="row"><button id="saveInv">Save ingredient</button><button class="secondary" id="closeInv">Cancel</button></div></div><div class="card"><div class="row between"><h2>Ingredients <span class="muted" id="invCount"></span></h2><input id="search" placeholder="Search inventory" style="max-width:230px"></div><div id="invList"></div></div></section><section id="menuView" class="hidden"><div class="card row between"><div><h1>Menu Items</h1><p>Sandwiches, soups, salads, dinners or batch recipes.</p></div><button id="newMenu">+ New recipe</button></div><div id="menuForm" class="card hidden edit"><h2 id="menuFormTitle">New menu item</h2><div class="grid"><div><label>Menu item name</label><input id="mName" placeholder="Turkey cheddar sandwich"></div><div><label>Servings in this batch</label><input id="mServings" type="number" min="0.01" value="1" step="any"></div><div><label>Packaging / extras per batch ($)</label><input id="mExtra" type="number" min="0" value="0" step="any"></div><div><label>Target food cost (%)</label><input id="mTarget" type="number" min="1" max="100" value="30" step="any"></div><div><label>Actual selling price / serving ($)</label><input id="mSell" type="number" min="0" value="0" step="any"></div></div><div class="row between" style="margin:20px 0 8px"><h2 style="margin:0">Recipe ingredients</h2><button class="secondary" id="addLine">+ Add ingredient</button></div><div id="recipeLines"></div><p id="warning" class="error"></p><div class="grid" style="margin:18px 0"><div class="metric"><div class="muted">Batch cost</div><div class="highlight total" id="batchResult">—</div></div><div class="metric"><div class="muted">Cost per serving</div><div class="highlight total" id="servingResult">—</div></div><div class="metric"><div class="muted">Suggested price</div><div class="highlight total" id="priceResult">—</div></div><div class="metric"><div class="muted">Contribution per serving</div><div class="highlight total" id="profitResult">—</div></div><div class="metric"><div class="muted">Actual food cost</div><div class="highlight total" id="foodPct">—</div></div><div class="metric"><div class="muted">Food contribution margin</div><div class="highlight total" id="marginPct">—</div></div></div><p class="muted small">Suggested price is based on food cost only. Contribution excludes labor, rent, taxes, fees and other overhead.</p><div class="row"><button id="saveMenu">Save menu item</button><button class="secondary" id="closeMenu">Cancel</button></div></div><div class="card"><h2>Saved menu items <span class="muted" id="menuCount"></span></h2><div id="menuList"></div></div></section><section id="importView" class="hidden"><div class="card"><h1>Scan an invoice</h1>
-<p>Take a photo or choose a PDF to scan automatically. Files stay on this device.</p>
+#stageInvoice{width:100%;margin-top:12px}
+#ingredientReceipt:empty,#photoStatus:empty{margin:0}
+</style><header><div><div class="brand">◈ LUMEN LABS · COST ENGINE</div><div class="muted">Inventory → Menu items → Cost per serving</div></div><button type="button" id="mobileMenu" class="secondary" aria-expanded="false" aria-controls="workspaceTools navigation">☰　Menu</button><div id="workspaceTools" class="tools"><select id="profile" aria-label="Saved workspace" style="width:auto;max-width:190px"></select><button class="secondary" id="newProfile">+ Workspace</button><button class="secondary" id="demoProfile">Try demo kitchen</button><button class="secondary" id="export">Export backup</button><button class="secondary" id="import">Import backup</button><input type="file" id="file" accept=".json" class="hidden"></div></header><main><nav id="navigation"><button id="tabInv" class="active">1 · Inventory</button><button id="tabMenu" class="secondary">2 · Menu Items</button><button id="tabImport" class="secondary">3 · Scan invoice</button><button id="tabWatch" class="secondary">4 · Price watch</button><button id="tabReports" class="secondary">5 · Reports</button></nav><section id="invView"><div class="card row between"><div><h1>Inventory</h1><p>Enter bulk prices once. Every recipe updates automatically.</p></div><button id="newInv">+ Add ingredient</button></div><div id="invForm" class="card hidden edit"><h2 id="invFormTitle">Add ingredient</h2><div class="grid"><div><label>Ingredient name</label><input id="iName" placeholder="Turkey breast"></div><div><label>Bulk purchase price ($)</label><input id="iPrice" type="number" min="0" step="any" placeholder="48"></div><div><label>Amount purchased</label><input id="iQty" type="number" min="0" step="any" placeholder="10"></div><div><label>Purchase unit</label><select id="iUnit"></select></div><div><label>Usable yield (%)</label><input id="iYield" type="number" min="1" max="100" value="100"><div class="muted small">Reduce for trimming or waste.</div></div></div><p id="unitPreview"></p><div class="row"><button id="saveInv">Save ingredient</button><button class="secondary" id="closeInv">Cancel</button></div></div><div class="card"><div class="row between"><h2>Ingredients <span class="muted" id="invCount"></span></h2><input id="search" placeholder="Search inventory" style="max-width:230px"></div><div id="invList"></div></div><details class="card" id="barcodeTools"><summary>Inventory barcodes</summary><p>Use a USB/Bluetooth barcode scanner in the box below, or try the device camera on a supported browser. An unknown barcode can be attached to an inventory ingredient.</p><div class="grid"><div><label>Scanned barcode</label><input id="barcodeInput" placeholder="Scan or type barcode"></div><div><label>Ingredient to link</label><select id="barcodeIngredient"></select></div></div><div class="row" style="margin-top:12px"><button id="lookupBarcode">Find in inventory</button><button class="secondary" id="linkBarcode">Link barcode to ingredient</button><button class="secondary" id="cameraStart">Scan barcode with camera</button><button class="secondary hidden" id="cameraStop">Stop camera</button></div><video id="scannerVideo" playsinline muted class="hidden" style="width:100%;max-width:420px;margin-top:12px;border-radius:12px"></video><p id="scanMessage" class="muted" aria-live="polite"></p>
+</details></section><section id="menuView" class="hidden"><div class="card row between"><div><h1>Menu Items</h1><p>Sandwiches, soups, salads, dinners or batch recipes.</p></div><button id="newMenu">+ New recipe</button></div><div id="menuForm" class="card hidden edit"><h2 id="menuFormTitle">New menu item</h2><div class="grid"><div><label>Menu item name</label><input id="mName" placeholder="Turkey cheddar sandwich"></div><div><label>Servings in this batch</label><input id="mServings" type="number" min="0.01" value="1" step="any"></div><div><label>Packaging / extras per batch ($)</label><input id="mExtra" type="number" min="0" value="0" step="any"></div><div><label>Target food cost (%)</label><input id="mTarget" type="number" min="1" max="100" value="30" step="any"></div><div><label>Actual selling price / serving ($)</label><input id="mSell" type="number" min="0" value="0" step="any"></div></div><div class="row between" style="margin:20px 0 8px"><h2 style="margin:0">Recipe ingredients</h2><button class="secondary" id="addLine">+ Add ingredient</button></div><div id="recipeLines"></div><p id="warning" class="error"></p><div class="grid" style="margin:18px 0"><div class="metric"><div class="muted">Batch cost</div><div class="highlight total" id="batchResult">—</div></div><div class="metric"><div class="muted">Cost per serving</div><div class="highlight total" id="servingResult">—</div></div><div class="metric"><div class="muted">Suggested price</div><div class="highlight total" id="priceResult">—</div></div><div class="metric"><div class="muted">Contribution per serving</div><div class="highlight total" id="profitResult">—</div></div><div class="metric"><div class="muted">Actual food cost</div><div class="highlight total" id="foodPct">—</div></div><div class="metric"><div class="muted">Food contribution margin</div><div class="highlight total" id="marginPct">—</div></div></div><p class="muted small">Suggested price is based on food cost only. Contribution excludes labor, rent, taxes, fees and other overhead.</p><div class="row"><button id="saveMenu">Save menu item</button><button class="secondary" id="closeMenu">Cancel</button></div></div><div class="card"><h2>Saved menu items <span class="muted" id="menuCount"></span></h2><div id="menuList"></div></div></section><section id="importView" class="hidden"><div class="card"><h1>Scan an invoice</h1>
+<p>Include the item rows and both price columns. Tap Submit when ready.</p>
 <p id="demoScanNotice" class="error hidden" role="status">DEMO WORKSPACE — existing ingredients and prices are sample data. Switch to My Kitchen or a new workspace for real supplier prices.</p>
-<div class="invoiceActions">
-<label class="camera-pick" for="invoiceCamera"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4v15H3z"/><circle cx="12" cy="13" r="4"/></svg>Take photo<input id="invoiceCamera" type="file" accept="image/*" capture="environment" aria-label="Take photo"></label>
-<label class="camera-pick" for="invoicePDF"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5M8 13h8M8 17h6"/></svg>Choose PDF<input id="invoicePDF" type="file" accept=".pdf,application/pdf" aria-label="Choose PDF"></label>
+<div id="invoiceCameraPanel" class="hidden" style="margin:12px 0"><video id="invoiceVideo" autoplay playsinline muted style="width:100%;max-width:560px;border-radius:12px;background:#000"></video></div>
+<div class="photoActions">
+<button id="startInvoiceCamera" type="button"><svg width="24" height="24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4v15H3z"/><circle cx="12" cy="13" r="4"/></svg><span id="scanLabel">Take photo</span></button>
+<button id="captureInvoiceFrame" disabled type="button">Capture image</button>
+<button type="button" id="uploadPhoto" class="secondary"><svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/></svg>Upload photo</button>
 </div>
+<button id="stopInvoiceCamera" class="secondary" type="button">Cancel</button>
 <p id="photoStatus" class="muted" role="status" aria-live="polite"></p>
 <p id="invoiceSelection" class="muted small" aria-live="polite">No invoice selected. No prices have been read.</p>
 <img id="invoicePreview" class="hidden" alt="Most recently selected invoice photo" style="max-width:100%;max-height:240px;object-fit:contain;border-radius:10px">
-<div class="row" style="margin-top:12px"><button id="extractInvoice" disabled>Scan again</button><button id="cancelExtraction" class="secondary" disabled>Cancel scan</button><button id="clearInvoice" class="secondary">Clear invoice</button></div>
-<details id="moreImport"><summary>More options</summary>
-<label for="invoicePhoto">Choose existing invoice photos</label><input id="invoicePhoto" type="file" multiple accept="image/*,.heic,.heif">
-<button id="startInvoiceCamera" class="secondary" type="button">Open live camera (alternative)</button>
-<div id="invoiceCameraPanel" class="hidden" style="margin:12px 0"><video id="invoiceVideo" autoplay playsinline muted style="width:100%;max-width:560px;border-radius:12px;background:#000"></video><div class="row"><button id="captureInvoiceFrame" disabled type="button">Capture page</button><button id="stopInvoiceCamera" class="secondary" type="button">Close live camera</button></div></div>
-<label for="pasteInvoice">Picker trouble? Copy an invoice photo or screenshot, then touch and hold below and choose Paste.</label>
-<textarea id="pasteInvoice" rows="2" placeholder="Paste a photo to append a page" autocomplete="off"></textarea>
-<p class="muted small">Take photo adds a page and scans automatically. For saved photos, pasted images or the live camera, tap Scan pages when ready. Clear before starting a different invoice.</p>
-<p class="muted">Choose up to 5 photos of the same invoice in page order, or one PDF (up to 5 pages and 12 MB). Photos: JPEG, PNG, WebP or HEIC/HEIF if your browser can decode them; up to 24 MB each, 60 MB total. Avoid overlapping photos. Files stay on your device. OCR can be slow on mobile and may make mistakes.</p>
-<label for="invoiceSupplier">Supplier name (optional, for saved item-code matches)</label><input id="invoiceSupplier" maxlength="80" placeholder="Supplier name"><p class="muted small">Supplier codes are exact and scoped to this workspace and supplier. Only remember a code if you verify the match during final review. Approved cost changes log this supplier name locally if provided.</p>
-<label for="extractedText">Extracted text (you can edit or paste invoice lines here)</label><textarea id="extractedText" rows="7" maxlength="200000" placeholder="No invoice text yet"></textarea>
-<div class="row" style="margin-top:12px"><button id="suggestInvoice" class="secondary">Find suggestions in text</button><button id="addInvoiceDraft" class="secondary">+ Add manual line</button></div>
-<p class="muted small">For manually entered text, include the actual item name, quantity, unit and total price from the invoice. Do not guess missing values. Ambiguous lines stay unmatched. Verify every amount against the original before approval.</p>
-<details id="demoScanTools" class="hidden"><summary>Demo-only sample tools</summary><p><a href="examples/sample-invoice.pdf" download style="color:#a4ebd5">Download synthetic sample invoice (PDF)</a> · <button class="secondary" id="tryPackSample">Try supplier case sample</button></p></details>
-<h2>Import a supplier CSV</h2><p class="muted">Columns: name, price, quantity, unit, yield. Optional barcode. Blank yield retains the saved yield for matched ingredients or uses 100% for new ingredients. Price is the total bulk cost; quantity is the purchased amount. </p><div class="row"><input type="file" id="invoiceCSV" accept=".csv,text/csv" style="max-width:340px"><button class="secondary" id="sampleCSV">Download CSV template</button></div><p class="muted small">CSV import runs locally.</p><h2>Scan barcode</h2><p>Use a USB/Bluetooth barcode scanner in the box below, or try the device camera on a supported browser. An unknown barcode can be attached to an inventory ingredient.</p><div class="grid"><div><label>Scanned barcode</label><input id="barcodeInput" placeholder="Scan or type barcode"></div><div><label>Ingredient to link</label><select id="barcodeIngredient"></select></div></div><div class="row" style="margin-top:12px"><button id="lookupBarcode">Find in inventory</button><button class="secondary" id="linkBarcode">Link barcode to ingredient</button><button class="secondary" id="cameraStart">Scan barcode with camera</button><button class="secondary hidden" id="cameraStop">Stop camera</button></div><video id="scannerVideo" playsinline muted class="hidden" style="width:100%;max-width:420px;margin-top:12px;border-radius:12px"></video><p id="scanMessage" class="muted" aria-live="polite"></p>
-</details>
+<div class="row" style="margin-top:12px"><button id="extractInvoice" disabled>Submit</button><button id="cancelExtraction" class="secondary" disabled>Cancel scan</button><button id="clearInvoice" class="secondary">Start over</button></div>
 <div id="reviewSection">
-<h2 style="margin-top:16px">Review extracted suggestions</h2><p id="draftStatus" class="muted" role="status">No suggestions yet.</p><div id="invoiceBreakdown" class="metric hidden" aria-live="polite"></div><div id="invoiceDrafts"></div>
-<details id="skippedInvoice" class="hidden"><summary>Unmatched lines — review manually</summary><pre id="skippedText" style="white-space:pre-wrap;overflow-wrap:anywhere" class="muted small"></pre></details>
-<button id="stageInvoice" disabled>Send checked lines to inventory review</button></div></div>
-<div class="card" id="pendingCard"><div class="row between"><h2>Pending price updates</h2><button id="applyUpdates" disabled>Approve selected updates</button></div><p id="importStatus" class="muted"></p><div id="pendingRows"></div><div id="approvalPreview" class="metric hidden" aria-live="polite"><h2>Before you approve: projected menu impact</h2><p id="approvalSummary" class="muted"></p><div id="approvalImpacts"></div></div><p class="muted small">Approval replaces saved ingredient purchase terms, not on-hand stock counts. Menu selling prices are never changed automatically.</p></div></section><section id="watchView" class="hidden">
+<h2 style="margin-top:16px">Invoice items</h2><p id="draftStatus" class="muted" role="status">No suggestions yet.</p><div id="invoiceBreakdown" class="metric hidden" aria-live="polite"></div><p class="muted small">Tap an item to edit. Check the items to add to Ingredients.</p><div id="invoiceDrafts"></div>
+<details id="skippedInvoice" class="hidden"><summary>Unread lines · check the photo</summary><pre id="skippedText" style="white-space:pre-wrap;overflow-wrap:anywhere" class="muted small"></pre></details>
+<button id="stageInvoice" disabled>Add to Ingredients</button></div><p id="ingredientReceipt" role="status" aria-live="polite"></p><button id="viewIngredients" class="secondary hidden">View ingredients</button></div>
+<div class="card" id="pendingCard"><div class="row between"><h2>Pending price updates</h2><button id="applyUpdates" disabled>Save prices</button></div><p id="importStatus" class="muted"></p><div id="pendingRows"></div><div id="approvalPreview" class="metric hidden" aria-live="polite"><h2>Before you approve: projected menu impact</h2><p id="approvalSummary" class="muted"></p><div id="approvalImpacts"></div></div><p class="muted small">Approval replaces saved ingredient purchase terms, not on-hand stock counts. Menu selling prices are never changed automatically.</p></div></section><section id="watchView" class="hidden">
 <div class="card"><h1>Price watch</h1><p>Track approved ingredient cost changes and their effect on today's menu. Alerts appear here when you open the app; no background monitoring or notifications.</p>
 <div class="row"><div><label for="watchThreshold">Alert when usable unit cost rises by (%)</label><input id="watchThreshold" type="number" min="1" max="100" step="any" style="max-width:190px"></div><button id="saveThreshold">Save threshold</button></div><p id="thresholdStatus" class="muted small" role="status"></p></div>
 <div class="card"><h2>Ingredient cost increases</h2><p id="watchSummary" role="status" class="muted"></p><div id="watchAlerts"></div></div>
@@ -49,10 +64,17 @@
 </section><section id="reportsView" class="hidden">
 <div class="card report-controls"><h1>Reports</h1><p>Review and export the saved data in this workspace. Draft invoices and unapproved price changes are not included.</p>
 <div class="grid"><div><label for="reportType">Report</label><select id="reportType"><option value="ingredients">Ingredient costs</option><option value="menu">Menu food profitability</option><option value="history">Ingredient price history</option></select></div><div><label for="reportSearch">Filter by ingredient or menu item name</label><input id="reportSearch" maxlength="160" placeholder="Search names"></div></div>
-<div class="row" style="margin-top:12px"><button id="downloadReport">Download CSV</button><button class="secondary" id="printReport">Print / Save PDF</button></div>
+<div class="row" style="margin-top:12px"><button id="downloadReport">Download CSV</button><button class="secondary" id="printReport">Print report</button></div>
 <p id="reportStatus" class="muted small" role="status"></p><p class="muted small">Exports stay on your device. CSV includes every matching row; print is available for up to 200 rows. These are cost estimates, not sales, accounting or net-profit records.</p></div>
 <div class="card" id="reportPage"><h2 id="reportTitle">Ingredient cost report</h2><p id="reportMeta" class="muted"></p><p id="reportNote" class="muted small"></p><div id="reportRows"></div></div>
-</section><p class="small">Each workspace saves its inventory and recipes in this browser only. This is NOT a cloud account: other devices will not sync. Export backups regularly. No information is sent to a server.</p></main><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script>
+</section><p class="small">Each workspace saves its inventory and recipes in this browser only. This is NOT a cloud account: other devices will not sync. Export backups regularly. No information is sent to a server.</p></main>
+<!-- Retain legacy import handlers for compatibility without exposing alternate entry paths. -->
+<div hidden>
+<input id="invoicePhoto" type="file" accept="image/*,.heic,.heif" multiple><input id="invoiceSupplier"><textarea id="extractedText"></textarea>
+<button id="suggestInvoice"></button><button id="addInvoiceDraft"></button>
+<div id="demoScanTools"><button id="tryPackSample"></button></div>
+<input type="file" id="invoiceCSV"><button id="sampleCSV"></button>
+</div><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script>
 (()=>{'use strict';
 // Storage may be blocked when opened in an embedded iOS document preview.
 const nativeStorage=(()=>{try{const s=window.localStorage,k='__lumen_storage_test';s.setItem(k,'1');s.removeItem(k);return s}catch{return null}})();
@@ -95,7 +117,12 @@ function renderProfiles(){const sel=$('profile');sel.replaceChildren();profiles.
 renderProfiles();
 $('demoProfile').onclick=openDemo;
 $('profile').onchange=()=>{resetImport();active=$('profile').value;localStorage.setItem(activeKey,active);load();$('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');show('inv');renderI();renderM()};
-$('newProfile').onclick=()=>{const name=prompt('Business / workspace name (saved on this device):');if(!name||!name.trim())return;resetImport();const id='p-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);profiles.push({id,name:name.trim().slice(0,60)});localStorage.setItem(profileKey,JSON.stringify(profiles));active=id;localStorage.setItem(activeKey,active);db={inventory:[],menu:[]};save();$('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');renderProfiles();show('inv');renderI();renderM()};const uid=()=>String(Date.now())+Math.random().toString(36).slice(2,7),find=x=>db.inventory.find(i=>i.id===x),options=(select,values,current)=>{select.replaceChildren();values.forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=labels[v]||v;select.append(o)});if(current)select.value=current},base=i=>Number(i.price)/(Number(i.qty)*units[i.unit][1]*Number(i.yield)/100),cost=(i,u)=>base(i)*units[u][1],good=x=>String(x).trim()!==''&&Number.isFinite(Number(x));function show(t){if(t!=='import'){stopCamera();stopInvoiceCamera();}$('invView').classList.toggle('hidden',t!=='inv');$('menuView').classList.toggle('hidden',t!=='menu');$('importView').classList.toggle('hidden',t!=='import');$('watchView').classList.toggle('hidden',t!=='watch');$('reportsView').classList.toggle('hidden',t!=='reports');document.body?.classList.toggle('reports-active',t==='reports');$('tabInv').className=t==='inv'?'active':'secondary';$('tabMenu').className=t==='menu'?'active':'secondary';$('tabImport').className=t==='import'?'active':'secondary';$('tabWatch').className=t==='watch'?'active':'secondary';$('tabReports').className=t==='reports'?'active':'secondary';if(t==='import'){refreshBarcodeIngredients();renderPending();renderDemoScan()}if(t==='watch')renderWatch();if(t==='reports')renderReports()}$('tabInv').onclick=()=>show('inv');$('tabMenu').onclick=()=>show('menu');$('tabImport').onclick=()=>show('import');$('tabWatch').onclick=()=>show('watch');$('tabReports').onclick=()=>show('reports');options($('iUnit'),Object.keys(units),'lb');function preview(){const p=+$('iPrice').value,q=+$('iQty').value,y=+$('iYield').value,u=$('iUnit').value;$('unitPreview').textContent=good($('iPrice').value)&&good($('iQty').value)&&good($('iYield').value)&&q>0&&y>0&&y<=100&&p>=0?`Usable unit cost: ${cash(p/(q*units[u][1]*y/100))} per ${bases[units[u][0]]}`:''}['iPrice','iQty','iYield','iUnit'].forEach(x=>$(x).oninput=preview);function editI(i){editingInv=i?.id||null;$('iName').value=i?.name||'';$('iPrice').value=i?.price??'';$('iQty').value=i?.qty??'';$('iUnit').value=i?.unit||'lb';$('iYield').value=i?.yield??100;$('invFormTitle').textContent=i?'Edit ingredient':'Add ingredient';$('invForm').classList.remove('hidden');preview();$('iName').focus()}$('newInv').onclick=()=>editI();$('closeInv').onclick=()=>$('invForm').classList.add('hidden');$('saveInv').onclick=()=>{const name=$('iName').value.trim(),price=+$('iPrice').value,qty=+$('iQty').value,yieldPct=+$('iYield').value;if(!name||!good($('iPrice').value)||price<0||!good($('iQty').value)||qty<=0||!good($('iYield').value)||yieldPct<=0||yieldPct>100)return alert('Enter ingredient name, valid bulk price, positive quantity and usable yield between 1–100%.');const old=db.inventory.find(x=>x.id===editingInv);const i=PriceHistory.record(old,{...old,id:editingInv||uid(),name,price,qty,unit:$('iUnit').value,yield:yieldPct,barcode:old?.barcode||''},'manual');if(!commitManualChange({...db,inventory:editingInv?db.inventory.map(x=>x.id===editingInv?i:x):[...db.inventory,i]}))return;$('invForm').classList.add('hidden');renderI();renderM();$('invCount').textContent += ' · Saved '+name;};function element(tag,content){const e=document.createElement(tag);e.textContent=content;return e}function action(label,fn,cls='secondary'){const b=element('button',label);b.className=cls;b.onclick=fn;return b}function renderI(){let items=db.inventory.filter(i=>i.name.toLowerCase().includes($('search').value.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));$('invCount').textContent=`(${db.inventory.length})`;$('invList').replaceChildren();if(!items.length)$('invList').append(element('p','No ingredients yet. Add your first bulk purchase.'));items.forEach(i=>{const d=document.createElement('div');d.className='list';const h=document.createElement('div');h.className='row between';h.append(element('strong',i.name),element('span',`${cash(cost(i,bases[units[i.unit][0]]))} / ${bases[units[i.unit][0]]}`));const p=element('p',`${cash(i.price)} for ${i.qty} ${i.unit} · ${i.yield}% usable`);const a=document.createElement('div');a.className='tools';a.append(action('Edit',()=>editI(i)),action('Delete',()=>{const n=db.menu.filter(m=>m.lines.some(l=>l.ingredient===i.id)).length;if(confirm(`Delete ${i.name}? ${n} recipes reference it.`)){if(!commitManualChange({...db,inventory:db.inventory.filter(x=>x.id!==i.id)}))return;renderI();renderM()}},'danger'));const refs=InvoiceCore.refs(i);if(refs.length){const detail=element('p','Saved supplier codes: '+refs.map(r=>r.supplier+' / '+r.sku).join(', '));detail.className='muted small';d.append(h,p,detail);a.append(action('Forget supplier codes',()=>{if(confirm('Remove saved supplier codes for '+i.name+'?')){const inventory=db.inventory.map(x=>{if(x.id!==i.id)return x;const next={...x};delete next.supplierRefs;return next});if(!commitManualChange({...db,inventory}))return;renderI()}}));d.append(a)}else d.append(h,p,a);$('invList').append(d)})}$('search').oninput=renderI;
+$('newProfile').onclick=()=>{const name=prompt('Business / workspace name (saved on this device):');if(!name||!name.trim())return;resetImport();const id='p-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);profiles.push({id,name:name.trim().slice(0,60)});localStorage.setItem(profileKey,JSON.stringify(profiles));active=id;localStorage.setItem(activeKey,active);db={inventory:[],menu:[]};save();$('invForm').classList.add('hidden');$('menuForm').classList.add('hidden');renderProfiles();show('inv');renderI();renderM()};const uid=()=>String(Date.now())+Math.random().toString(36).slice(2,7),find=x=>db.inventory.find(i=>i.id===x),options=(select,values,current)=>{select.replaceChildren();values.forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=labels[v]||v;select.append(o)});if(current)select.value=current},base=i=>Number(i.price)/(Number(i.qty)*units[i.unit][1]*Number(i.yield)/100),cost=(i,u)=>base(i)*units[u][1],good=x=>String(x).trim()!==''&&Number.isFinite(Number(x));function menuOpen(open){
+ document.body?.classList.toggle('menuOpen',open);
+ $('mobileMenu').setAttribute('aria-expanded',String(open));
+}
+$('mobileMenu').onclick=()=>menuOpen($('mobileMenu').getAttribute('aria-expanded')!=='true');
+function show(t){menuOpen(false);if(t!=='inv')stopCamera();else refreshBarcodeIngredients();if(t!=='import')stopInvoiceCamera();$('invView').classList.toggle('hidden',t!=='inv');$('menuView').classList.toggle('hidden',t!=='menu');$('importView').classList.toggle('hidden',t!=='import');$('watchView').classList.toggle('hidden',t!=='watch');$('reportsView').classList.toggle('hidden',t!=='reports');document.body?.classList.toggle('reports-active',t==='reports');$('tabInv').className=t==='inv'?'active':'secondary';$('tabMenu').className=t==='menu'?'active':'secondary';$('tabImport').className=t==='import'?'active':'secondary';$('tabWatch').className=t==='watch'?'active':'secondary';$('tabReports').className=t==='reports'?'active':'secondary';if(t==='import'){refreshBarcodeIngredients();renderPending();renderDemoScan()}if(t==='watch')renderWatch();if(t==='reports')renderReports()}$('tabInv').onclick=()=>show('inv');$('tabMenu').onclick=()=>show('menu');$('tabImport').onclick=()=>show('import');$('tabWatch').onclick=()=>show('watch');$('tabReports').onclick=()=>show('reports');options($('iUnit'),Object.keys(units),'lb');function preview(){const p=+$('iPrice').value,q=+$('iQty').value,y=+$('iYield').value,u=$('iUnit').value;$('unitPreview').textContent=good($('iPrice').value)&&good($('iQty').value)&&good($('iYield').value)&&q>0&&y>0&&y<=100&&p>=0?`Usable unit cost: ${cash(p/(q*units[u][1]*y/100))} per ${bases[units[u][0]]}`:''}['iPrice','iQty','iYield','iUnit'].forEach(x=>$(x).oninput=preview);function editI(i){editingInv=i?.id||null;$('iName').value=i?.name||'';$('iPrice').value=i?.price??'';$('iQty').value=i?.qty??'';$('iUnit').value=i?.unit||'lb';$('iYield').value=i?.yield??100;$('invFormTitle').textContent=i?'Edit ingredient':'Add ingredient';$('invForm').classList.remove('hidden');preview();$('iName').focus()}$('newInv').onclick=()=>editI();$('closeInv').onclick=()=>$('invForm').classList.add('hidden');$('saveInv').onclick=()=>{const name=$('iName').value.trim(),price=+$('iPrice').value,qty=+$('iQty').value,yieldPct=+$('iYield').value;if(!name||!good($('iPrice').value)||price<0||!good($('iQty').value)||qty<=0||!good($('iYield').value)||yieldPct<=0||yieldPct>100)return alert('Enter ingredient name, valid bulk price, positive quantity and usable yield between 1–100%.');const old=db.inventory.find(x=>x.id===editingInv);const i=PriceHistory.record(old,{...old,id:editingInv||uid(),name,price,qty,unit:$('iUnit').value,yield:yieldPct,barcode:old?.barcode||''},'manual');if(!commitManualChange({...db,inventory:editingInv?db.inventory.map(x=>x.id===editingInv?i:x):[...db.inventory,i]}))return;$('invForm').classList.add('hidden');renderI();renderM();$('invCount').textContent += ' · Saved '+name;};function element(tag,content){const e=document.createElement(tag);e.textContent=content;return e}function action(label,fn,cls='secondary'){const b=element('button',label);b.className=cls;b.onclick=fn;return b}function renderI(){let items=db.inventory.filter(i=>i.name.toLowerCase().includes($('search').value.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));$('invCount').textContent=`(${db.inventory.length})`;$('invList').replaceChildren();if(!items.length)$('invList').append(element('p','No ingredients yet. Add your first bulk purchase.'));items.forEach(i=>{const d=document.createElement('div');d.className='list';const h=document.createElement('div');h.className='row between';h.append(element('strong',i.name),element('span',`${cash(cost(i,bases[units[i.unit][0]]))} / ${bases[units[i.unit][0]]}`));const p=element('p',`${cash(i.price)} for ${i.qty} ${i.unit} · ${i.yield}% usable`);const a=document.createElement('div');a.className='tools';a.append(action('Edit',()=>editI(i)),action('Delete',()=>{const n=db.menu.filter(m=>m.lines.some(l=>l.ingredient===i.id)).length;if(confirm(`Delete ${i.name}? ${n} recipes reference it.`)){if(!commitManualChange({...db,inventory:db.inventory.filter(x=>x.id!==i.id)}))return;renderI();renderM()}},'danger'));const refs=InvoiceCore.refs(i);if(refs.length){const detail=element('p','Saved supplier codes: '+refs.map(r=>r.supplier+' / '+r.sku).join(', '));detail.className='muted small';d.append(h,p,detail);a.append(action('Forget supplier codes',()=>{if(confirm('Remove saved supplier codes for '+i.name+'?')){const inventory=db.inventory.map(x=>{if(x.id!==i.id)return x;const next={...x};delete next.supplierRefs;return next});if(!commitManualChange({...db,inventory}))return;renderI()}}));d.append(a)}else d.append(h,p,a);$('invList').append(d)})}$('search').oninput=renderI;
 function addRecipeLine(line){lines.push(line||{ingredient:'',quantity:'',unit:''});renderLines();calc()}function editM(m){editingMenu=m?.id||null;$('mName').value=m?.name||'';$('mServings').value=m?.servings??1;$('mExtra').value=m?.extra??0;$('mTarget').value=m?.target??30;$('mSell').value=m?.sell??0;lines=(m?.lines||[]).map(l=>({...l}));if(!lines.length&&db.inventory.length)lines.push({ingredient:'',quantity:'',unit:''});$('menuFormTitle').textContent=m?'Edit menu item':'New menu item';$('menuForm').classList.remove('hidden');renderLines();calc()}function renderLines(){const host=$('recipeLines');host.replaceChildren();lines.forEach((l,index)=>{const i=find(l.ingredient),d=document.createElement('div');d.className='recipeRow';const group=(name,child)=>{const wrapper=document.createElement('div');wrapper.append(element('label',name),child);return wrapper};const sel=document.createElement('select');options(sel,['',...db.inventory.map(i=>i.id)],l.ingredient);sel.options[0].text='Choose ingredient';db.inventory.forEach((i,j)=>sel.options[j+1].text=i.name);if(l.ingredient&&!i){const o=new Option('Missing ingredient',l.ingredient);sel.append(o);sel.value=l.ingredient}sel.onchange=()=>{l.ingredient=sel.value;l.unit='';renderLines();calc()};const quantity=document.createElement('input');quantity.type='number';quantity.step='any';quantity.min='0';quantity.value=l.quantity;quantity.oninput=()=>{l.quantity=quantity.value;calc()};const unit=document.createElement('select');if(i){const dim=units[i.unit][0],allowed=Object.keys(units).filter(u=>units[u][0]===dim);options(unit,allowed,allowed.includes(l.unit)?l.unit:bases[dim]);l.unit=unit.value}unit.onchange=()=>{l.unit=unit.value;calc()};const side=document.createElement('div');const total=element('div','');total.id='line'+index;total.className='small';side.append(total,action('×',()=>{lines.splice(index,1);renderLines();calc()},'danger'));d.append(group('Ingredient',sel),group('Amount used',quantity),group('Unit',unit),side);host.append(d)})}function draft(){return {name:$('mName').value.trim(),servings:$('mServings').value,extra:$('mExtra').value,target:$('mTarget').value,sell:$('mSell').value,lines:lines.map(l=>({...l}))}}function compute(m){return ReportCore.evaluateRecipe(m,db.inventory)}function calc(){const m=draft(),r=compute(m);lines.forEach((l,j)=>{const i=find(l.ingredient),el=$('line'+j);if(el)el.textContent=i&&units[l.unit]?.[0]===units[i.unit][0]&&good(l.quantity)&&Number(l.quantity)>=0?cash(Number(l.quantity)*cost(i,l.unit)):'Check ingredient'});$('warning').textContent=r.valid?'':'Check missing ingredients, quantities, servings and percentages.';for(const [id,value] of [['batchResult',r.batch],['servingResult',r.each],['priceResult',r.price],['profitResult',r.contribution]])$(id).textContent=r.valid?cash(value):'—';for(const [id,value] of [['foodPct',r.foodPct],['marginPct',r.marginPct]])$(id).textContent=r.valid&&value!==null?value.toFixed(1)+'%':'—';return r}['mServings','mExtra','mTarget','mSell'].forEach(x=>$(x).oninput=calc);$('newMenu').onclick=()=>editM();$('addLine').onclick=()=>addRecipeLine();$('closeMenu').onclick=()=>$('menuForm').classList.add('hidden');$('saveMenu').onclick=()=>{const m=draft();if(!m.name||!calc().valid)return alert('Enter a name and valid recipe ingredients, serving count and pricing.');m.id=editingMenu||uid();if(!commitManualChange({...db,menu:editingMenu?db.menu.map(x=>x.id===editingMenu?m:x):[...db.menu,m]}))return;$('menuForm').classList.add('hidden');renderM()};function renderM(){$('menuCount').textContent=`(${db.menu.length})`;$('menuList').replaceChildren();if(!db.menu.length)$('menuList').append(element('p','No menu items yet. Create your first sandwich or dish.'));db.menu.forEach(m=>{const r=compute(m),d=document.createElement('div');d.className='list';const h=document.createElement('div');h.className='row between';h.append(element('strong',m.name),element('span',r.valid?`${cash(r.each)} / serving`:'Needs attention'));const p=element('p',r.valid?`${m.servings} ${Number(m.servings)===1?"serving":"servings"} · Suggested ${cash(r.price)} · Contribution ${cash(r.contribution)}`:'An ingredient is missing or invalid');const a=document.createElement('div');a.className='tools';a.append(action('Edit recipe',()=>editM(m)),action('Duplicate',()=>{const copy={...m,id:uid(),name:m.name+' (copy)',lines:m.lines.map(l=>({...l}))};if(!commitManualChange({...db,menu:[...db.menu,copy]}))return;renderM()}),action('Delete',()=>{if(confirm(`Delete ${m.name}?`)){if(!commitManualChange({...db,menu:db.menu.filter(x=>x.id!==m.id)}))return;renderM()}},'danger'));d.append(h,p,a);$('menuList').append(d)});renderWatch()}
 // Price watch — only accepted inventory terms create history. Compare in the
 // ingredient's usable base unit so changes in package size or yield are meaningful.
@@ -227,7 +254,7 @@ $('printReport').onclick=()=>{
 };
 // Import review; no automated price modifications without approval.
 let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
-function resetImport(){$('moreImport').open=false;stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
+function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 // Strict CSV field grammar: quotes only at field boundaries and doubled quotes
 // inside quoted fields. Preserve embedded commas/newlines and leading-zero codes.
 function csvRows(text){
@@ -273,7 +300,7 @@ function parsedCSV(text){
    throw Error('Invalid CSV record '+record+': check name, decimal price, quantity, unit, yield and barcode.');
   const match=InvoiceReview.matchCSV(terms,db.inventory);
   return {...terms,id:uid(),csv:true,yieldEdited:!!yieldText,existingId:match.id,unresolved:match.unresolved,matchReason:match.reason,approved:true};
- });
+ }).filter(row=>!InvoiceCore.isInvoiceCharge(row.name));
 }
 function selectedYield(x,old){return InvoiceReview.selectedYield(x,old)}
 function renderApprovalPreview(){
@@ -366,6 +393,10 @@ $('applyUpdates').onclick=()=>{
  const review=InvoiceReview.prepare(pending,db.inventory,db.menu);
  if(!review.ok)return alert(review.error);
  if(!confirm('Apply '+review.changes.length+' changes to inventory and recalculate linked menu costs? Selling prices will not change.'))return;
+ if(!saveReviewedIngredients(review,'importStatus'))return;
+ pending=[];renderPending();alert('Inventory updated. Linked menu costs have been recalculated.')
+};
+function saveReviewedIngredients(review,statusId){
  const now=new Date().toISOString();
  try{
   const replacements=new Map(),additions=[];
@@ -378,10 +409,11 @@ $('applyUpdates').onclick=()=>{
   db=candidate;
  }catch{
   const message='Could not save inventory updates. Browser storage may be unavailable or full, or this workspace may not be saved. No updates were applied; reviewed lines are still here. Export a backup of your current kitchen before freeing space or reopening in a normal browser.';
-  $('importStatus').textContent=message;alert(message);return;
+  $(statusId).textContent=message;alert(message);return false;
  }
- pending=[];renderPending();renderI();renderM();refreshBarcodeIngredients();alert('Inventory updated. Linked menu costs have been recalculated.')
-};
+ renderI();renderM();refreshBarcodeIngredients();
+ return true;
+}
 $('sampleCSV').onclick=()=>{const text='name,price,quantity,unit,yield,barcode\nTurkey breast,58,10,lb,100,\nCheddar cheese,42,10,lb,100,\nSub rolls,36,48,each,100,\n';const url=URL.createObjectURL(new Blob([text],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='lumen-supplier-template.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 function refreshBarcodeIngredients(){const sel=$('barcodeIngredient'),v=sel.value;sel.replaceChildren();sel.append(new Option('Choose ingredient',''));db.inventory.forEach(i=>sel.append(new Option(i.name,i.id)));sel.value=db.inventory.some(i=>i.id===v)?v:''}
 $('lookupBarcode').onclick=()=>{const v=$('barcodeInput').value.trim(),shared=v?db.inventory.filter(i=>i.barcode===v):[];if(shared.length>1){$('scanMessage').textContent='This barcode is shared by '+shared.length+' ingredients ('+shared.map(i=>i.name).join(', ')+'). No ingredient was selected; choose one manually if needed.';$('barcodeIngredient').value='';return}const match=shared[0];$('scanMessage').textContent=!v?'Scan or enter a barcode first.':match?`Found ${match.name} — ${cash(match.price)} per bulk pack. No price changed.`:'No saved match. Select an ingredient to link this barcode.';if(match)$('barcodeIngredient').value=match.id};
@@ -390,50 +422,80 @@ function stopCamera(){cameraGeneration++;scanning=false;if(stream){stream.getTra
 $('cameraStop').onclick=stopCamera;
 $('cameraStart').onclick=async()=>{stopInvoiceCamera();stopCamera();const generation=cameraGeneration;if(!('BarcodeDetector' in window)||!navigator.mediaDevices?.getUserMedia){$('scanMessage').textContent='Camera barcode scanning is not supported here. Use a compatible scanner or type the barcode.';return}try{const detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf']});const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});if(generation!==cameraGeneration){acquired.getTracks().forEach(t=>t.stop());return}stream=acquired;const vid=$('scannerVideo');vid.srcObject=stream;vid.classList.remove('hidden');$('cameraStop').classList.remove('hidden');await vid.play();if(generation!==cameraGeneration)return;scanning=true;async function loop(){if(!scanning||generation!==cameraGeneration)return;try{for(const b of await detector.detect(vid)){if(generation!==cameraGeneration)return;if(b.rawValue){$('barcodeInput').value=b.rawValue;stopCamera();$('lookupBarcode').click();return}}}catch{}if(scanning&&generation===cameraGeneration)requestAnimationFrame(loop)}requestAnimationFrame(loop)}catch(e){if(generation===cameraGeneration){stopCamera();$('scanMessage').textContent='Camera unavailable: '+e.message}}};
 function renderDemoScan(){const demo=active.startsWith('demo-');$('demoScanNotice').classList.toggle('hidden',!demo);$('demoScanTools').classList.toggle('hidden',!demo);}
+function onlyNewIngredients(selected){
+ const supplier=$('invoiceSupplier').value.trim().slice(0,80);
+ return selected.every(row=>{
+  const match=InvoiceCore.matchIngredient(row,db.inventory,supplier);
+  return !match.id&&match.reason.startsWith('No saved match')&&!(supplier&&row.sku);
+ });
+}
+$('viewIngredients').onclick=()=>{
+ $('search').value='';renderI();show('inv');$('invList').scrollIntoView({block:'start'});
+};
 function refreshDraftStatus(){
  $('clearInvoice').classList.toggle('hasDraft',!!invoiceDrafts.length||!!$('extractedText').value);
  const selected=invoiceDrafts.filter(x=>x.approved),invalid=selected.some(x=>!InvoiceCore.valid(x)||(x.sku&&!InvoiceCore.validSku(x.sku)));
  const stale=$('extractedText').value!==draftText,busy=!!invoiceController;
+ $('stageInvoice').textContent=onlyNewIngredients(selected)?'Add to Ingredients':'Review price updates';
  $('stageInvoice').disabled=!selected.length||invalid||stale||busy;
  $('draftStatus').textContent=stale?'Extracted text changed. Find suggestions in text again before staging.':
-  invoiceDrafts.length?invoiceDrafts.length+' suggestions · '+selected.length+' checked'+(invalid?' · Check selected values.':' · No inventory changed.'):'No suggestions yet.';
+  invoiceDrafts.length?selected.length+' of '+invoiceDrafts.length+' checked'+(invalid?' · Correct invalid amounts.':''):'No suggestions yet.';
  const box=$('invoiceBreakdown');box.replaceChildren();
  box.classList.toggle('hidden',stale||busy||!invoiceDrafts.length);
  if(stale||busy||!invoiceDrafts.length)return;
  const t=InvoiceReview.totals(invoiceDrafts,draftText);
- box.append(element('strong','Invoice line breakdown'));
- box.append(element('p','Draft line sum: '+(t.total===null||t.invalid?'incomplete':cash(t.total))+' · Selected for review: '+(t.selected===null||t.selectedInvalid?'incomplete':(t.selectedCount?cash(t.selected):'none'))+' ('+t.selectedCount+' of '+t.count+' lines)'));
+ 
+ box.append(element('p','Items: '+(t.total===null||t.invalid?'incomplete':cash(t.total))+' · Selected for review: '+(t.selected===null||t.selectedInvalid?'incomplete':(t.selectedCount?cash(t.selected):'none'))));
  let match;
  if(t.declared.ambiguous)match='Multiple subtotal labels found; verify the original document manually.';
- else if(t.declared.value===null)match='No single explicit merchandise subtotal found. Compare line totals with the original invoice.';
+ else if(t.declared.value===null)match='No subtotal found. Check for missing items.';
  else if(t.diff===null)match='Detected subtotal '+cash(t.declared.value)+'; complete or correct the draft amounts before comparing.';
- else if(t.diff===0)match='Detected subtotal '+cash(t.declared.value)+' matches the draft line sum. This does not prove every OCR value is correct.';
+ else if(t.diff===0)match='Detected subtotal '+cash(t.declared.value)+' matches.';
  else match='Detected subtotal '+cash(t.declared.value)+' differs from the draft line sum by '+cash(Math.abs(t.diff))+' ('+(t.diff<0?'below':'above')+'). Verify missing or incorrect lines.';
  const note=element('p',match);if(t.diff!==null&&t.diff!==0)note.className='error';box.append(note);
- if(unmatchedCount||draftTruncated)box.append(element('p',(unmatchedCount?unmatchedCount+' unmatched or overlong line(s). ':'')+(draftTruncated?'Extraction limits reached; additional lines may be omitted. ':'')+'Review the source and add or correct missing lines manually.'));
- const foot=element('p','Taxes, freight, discounts and other invoice-level charges are not automatically allocated. A partial selection is allowed only after manual review.');foot.className='muted small';box.append(foot)
+ if(unmatchedCount||draftTruncated)box.append(element('p',(unmatchedCount?unmatchedCount+' unmatched or overlong line(s). ':'')+(draftTruncated?'Extraction limits reached; additional lines may be omitted. ':'')+'Compare against the photo before saving.'));
+ const foot=element('p','Excludes tax, freight and invoice discounts.');foot.className='muted small';box.append(foot)
 }
 function renderInvoiceDrafts(){
  const host=$('invoiceDrafts');host.replaceChildren();
  invoiceDrafts.forEach((row,index)=>{
   const item=document.createElement('div');item.className='list';
+  if(row.saved){
+   item.append(element('strong',row.name),element('p',cash(row.price)+' · Added to Ingredients'));
+   host.append(item);return;
+  }
   const heading=document.createElement('div');heading.className='row between';
   const check=document.createElement('input');check.type='checkbox';check.checked=row.approved;check.style.width='auto';check.setAttribute('aria-label','Approve invoice suggestion '+(index+1));check.onchange=()=>{row.approved=check.checked;refreshDraftStatus()};
-  heading.append(check,element('strong','Line '+(index+1)),action('Remove',()=>{invoiceDrafts.splice(index,1);renderInvoiceDrafts()},'danger'));
+  const edit=document.createElement('details'),summary=document.createElement('summary');
+  const info=element('span',''),name=element('strong',''),amount=element('span',''),total=element('strong','');
+  amount.className='muted small';info.append(name,amount);summary.append(info,total);edit.append(summary);
+  function updateLine(){
+   name.textContent=row.name||'Missing item';
+   const valid=InvoiceCore.valid(row);
+   amount.textContent=valid?row.qty+' '+row.unit+' · '+watchCash(Number(row.price)/Number(row.qty))+' / '+row.unit:'Check quantity and price';
+   if(!valid&&row.printedRate)amount.textContent='Unit price '+watchCash(row.printedRate)+' · Confirm quantity and unit';
+   total.textContent=String(row.price??'').trim()&&Number.isFinite(Number(row.price))?cash(row.price):'—';
+   check.disabled=!valid;
+  }
+  updateLine();heading.className='purchase';heading.append(check,edit);
   const g=document.createElement('div');g.className='grid';
   const field=(key,label,type)=>{
    const wrap=document.createElement('div'),lab=element('label',label),input=document.createElement(type==='select'?'select':'input');
    const id='invoiceDraft-'+index+'-'+key;input.id=id;lab.htmlFor=id;input.setAttribute('aria-label',label+' for suggestion '+(index+1));
-   if(type==='select'){options(input,Object.keys(units),InvoiceCore.canonicalUnit(row[key])||'lb');row[key]=input.value;}
+   if(type==='select'){options(input,['',...Object.keys(units)],InvoiceCore.canonicalUnit(row[key]));
+    input.options[0].textContent='Choose unit';row[key]=input.value;}
    else{input.type=type;input.value=row[key]??'';if(type==='number'){input.step='any';input.min=key==='price'?'0':'0.0001';if(key==='yield')input.max='100';}else input.maxLength=key==='sku'?64:160;}
-   input.oninput=()=>{row[key]=input.value;if(key==='yield')row.yieldEdited=true;row.approved=false;check.checked=false;refreshDraftStatus()};input.onchange=input.oninput;wrap.append(lab,input);g.append(wrap);
+   input.oninput=()=>{row[key]=input.value;if(key==='yield')row.yieldEdited=true;row.approved=false;check.checked=false;updateLine();refreshDraftStatus()};input.onchange=input.oninput;wrap.append(lab,input);g.append(wrap);
   };
   field('name','Ingredient name','text');field('sku','Supplier SKU (optional)','text');field('qty','Purchased quantity','number');field('unit','Unit','select');field('price','Total purchase price ($)','number');field('yield','Usable yield (%)','number');
-  item.append(heading,g);if(row.source)item.append(element('p','Source: '+row.source));if(row.warning){const warning=element('p',row.warning);warning.className='error';item.append(warning)}host.append(item);
+  edit.append(g);if(row.source)edit.append(element('p','Read from photo: '+row.source));
+  edit.append(action('Remove item',()=>{invoiceDrafts.splice(index,1);renderInvoiceDrafts()},'danger'));
+  item.append(heading);if(row.warning){const warning=element('p',row.warning);warning.className='error';item.append(warning)}host.append(item);
  });
  refreshDraftStatus();
 }
 function renderInvoiceSelection(){
+ $('scanLabel').textContent=invoiceFiles.length?'Add page':'Take photo';
  $('invoiceSelection').classList.toggle('selected',!!invoiceFiles.length);
  $('invoiceSelection').textContent=invoiceFiles.length?invoiceFiles.length+' file(s) ready: '+invoiceFiles.map((file,i)=>(i+1)+'. '+file.name).join(' · '):'No invoice selected. No prices have been read.';
  $('extractInvoice').disabled=!!invoiceController||!invoiceFiles.length;
@@ -441,7 +503,7 @@ function renderInvoiceSelection(){
  if(file===invoicePreviewFile)return;
  invoicePreviewFile=file;if(invoicePreviewURL){URL.revokeObjectURL(invoicePreviewURL);invoicePreviewURL=null;}
  preview.classList.add('hidden');preview.removeAttribute('src');
- if(file&&!(file.type==='application/pdf'||/\.pdf$/i.test(file.name))){
+ if(file){
   invoicePreviewURL=URL.createObjectURL(file);preview.src=invoicePreviewURL;preview.classList.remove('hidden');
  }
 }
@@ -452,18 +514,22 @@ function stopInvoiceCamera(){
  const video=$('invoiceVideo');video.srcObject=null;
  $('invoiceCameraPanel').classList.add('hidden');$('captureInvoiceFrame').disabled=true;$('startInvoiceCamera').disabled=false;
 }
-$('stopInvoiceCamera').onclick=stopInvoiceCamera;
+$('stopInvoiceCamera').onclick=()=>{stopInvoiceCamera();$('photoStatus').textContent='Camera closed.'};
+
 $('startInvoiceCamera').onclick=async()=>{
  stopCamera();stopInvoiceCamera();const generation=invoiceCameraGeneration;
- if(!navigator.mediaDevices?.getUserMedia){$('photoStatus').textContent='Live camera is unavailable in this browser. Open the site directly in Safari and try again.';return;}
+ if(!navigator.mediaDevices?.getUserMedia){
+  $('photoStatus').textContent='Use Upload photo or allow camera access in Safari.';
+  return;
+ }
  $('startInvoiceCamera').disabled=true;$('invoiceCameraPanel').classList.remove('hidden');$('photoStatus').textContent='Waiting for camera permission…';
  try{
-  const acquired=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+  const acquired=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
   if(generation!==invoiceCameraGeneration){acquired.getTracks().forEach(t=>t.stop());return;}
   invoiceCameraStream=acquired;const video=$('invoiceVideo');video.srcObject=acquired;
   await video.play();if(generation!==invoiceCameraGeneration)return;
-  $('captureInvoiceFrame').disabled=false;$('photoStatus').textContent='Camera ready. Frame one page and tap Capture page.';
- }catch(e){if(generation!==invoiceCameraGeneration)return;stopInvoiceCamera();$('photoStatus').textContent='Could not open live camera: '+(e.name||'camera error')+'. Open the Cost Engine directly in Safari or use Photo Library.';}
+  $('captureInvoiceFrame').disabled=false;$('photoStatus').textContent='Camera ready. Frame the invoice and tap Capture image.';
+ }catch(e){if(generation!==invoiceCameraGeneration)return;stopInvoiceCamera();$('photoStatus').textContent='Camera unavailable. Tap Upload photo or allow camera access in Safari.';}
 };
 $('captureInvoiceFrame').onclick=()=>{
  const video=$('invoiceVideo'),generation=invoiceCameraGeneration;
@@ -476,7 +542,7 @@ $('captureInvoiceFrame').onclick=()=>{
    canvas.width=canvas.height=1;if(generation!==invoiceCameraGeneration)return;
    $('captureInvoiceFrame').disabled=false;
    if(!blob||!blob.size){$('photoStatus').textContent='Camera did not return an image. Nothing was added.';return;}
-   try{setInvoiceSelection([...invoiceFiles,new File([blob],'invoice-page-'+(invoiceFiles.length+1)+'.jpg',{type:'image/jpeg'})]);}
+   try{stopInvoiceCamera();setInvoiceSelection([...invoiceFiles,new File([blob],'invoice-page-'+(invoiceFiles.length+1)+'.jpg',{type:'image/jpeg'})]);}
    catch(e){$('photoStatus').textContent=e.message+' Previous selection kept.';}
   },'image/jpeg',0.92);
  }catch(e){canvas.width=canvas.height=1;$('captureInvoiceFrame').disabled=false;$('photoStatus').textContent=e.message;}
@@ -485,7 +551,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopInvoice
 window.addEventListener('pagehide',stopInvoiceCamera);
 function cancelInvoiceWork(){invoiceGeneration++;if(invoiceController){invoiceController.abort();invoiceController=null;}$('cancelExtraction').disabled=true;renderInvoiceSelection();refreshDraftStatus();}
 function resetPhotoDraft(keepFile=false){
- cancelInvoiceWork();if(!keepFile){stopInvoiceCamera();invoiceFiles=[];$('invoicePhoto').value='';$('invoiceCamera').value='';$('invoicePDF').value='';}renderInvoiceSelection();
+ $('ingredientReceipt').textContent='';$('viewIngredients').classList.add('hidden');
+ cancelInvoiceWork();if(!keepFile){stopInvoiceCamera();invoiceFiles=[];$('invoicePhoto').value='';}renderInvoiceSelection();
  $('extractedText').value='';$('photoStatus').textContent='';invoiceDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();
 }
 function suggestFromText(){
@@ -494,48 +561,32 @@ function suggestFromText(){
  if(!draftText.trim()){invoiceDrafts=[];unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();$('photoStatus').textContent='No invoice text was received. No prices calculated. Select and extract a real invoice first.';return;}
  const result=InvoiceCore.suggestions(draftText);invoiceDrafts=result.rows;unmatchedCount=result.skippedCount;draftTruncated=result.truncated;
  $('skippedText').textContent=result.skipped.join('\n');$('skippedInvoice').classList.toggle('hidden',!result.skipped.length);renderInvoiceDrafts();
- if(!result.rows.length)$('photoStatus').textContent='No readable purchase lines found. No prices calculated. Verify the original or enter actual invoice lines manually.';
+ if(!result.rows.length)$('photoStatus').textContent='No readable purchase lines found. No prices calculated. Retake the photo.';
 }
-function setInvoiceSelection(files,autoScan=false){
+function setInvoiceSelection(files){
  InvoiceExtract.validateSelection(files);
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new scan?'))return;
- invoiceFiles=files;resetPhotoDraft(true);
- $('extractInvoice').textContent='Scan pages';
- if(autoScan)return scanInvoice();
- $('photoStatus').textContent='Selected: '+files.map(f=>f.name).join(', ')+'. Ready for local extraction. Tap Scan pages.';
+ invoiceFiles=files;
+ resetPhotoDraft(true);
+ $('photoStatus').textContent='Check the photo, then tap Submit.';
 }
-$('pasteInvoice').onpaste=event=>{
- event.preventDefault();
- const files=Array.from(event.clipboardData?.files||[]);
- try{
-  if(!files.length||files.some(file=>!file.type.startsWith('image/')))throw Error('No photo received. Copy a photo or screenshot, or try the live camera.');
-  setInvoiceSelection([...invoiceFiles,...files]);
- }catch(e){$('photoStatus').textContent=e.message+(invoiceFiles.length?' Previous selection kept.':' No prices calculated.');}
+$('barcodeTools').ontoggle=()=>{if(!$('barcodeTools').open)stopCamera()};
+$('uploadPhoto').onclick=()=>{
+ if(invoiceController)return;
+ stopInvoiceCamera();
+ $('photoStatus').textContent='Choose up to 5 photos of the same invoice. If no photo appears, open this link in Safari.';
+ $('invoicePhoto').click();
 };
-$('pasteInvoice').oninput=()=>{$('pasteInvoice').value='';};
-$('moreImport').ontoggle=()=>{
- if(!$('moreImport').open){stopInvoiceCamera();stopCamera();}
-};
-function pickerMessage(){ stopInvoiceCamera();stopCamera();if(invoiceController)return;$('photoStatus').textContent='Waiting for a file. If the picker closes and no file appears, open this site directly in Safari or open More options for the live camera.'; }
-function pickerCancelled(){ if(invoiceController)return;$('photoStatus').textContent='No new file received. '+(invoiceFiles.length?'Existing selection kept.':'No prices calculated. Open directly in Safari or use live camera.'); }
-for(const id of ['invoicePhoto','invoicePDF','invoiceCamera']){const picker=$(id);picker.addEventListener('click',pickerMessage);picker.addEventListener('cancel',pickerCancelled);}
-function chooseInvoiceFiles(id){
- const files=Array.from($(id).files||[]);
+function pickerCancelled(){
+ if(!invoiceController)$('photoStatus').textContent='No new file received. '+(invoiceFiles.length?'Existing selection kept.':'No prices calculated. Open directly in Safari.');
+}
+$('invoicePhoto').addEventListener('cancel',pickerCancelled);
+$('invoicePhoto').onchange=()=>{
+ const files=Array.from($('invoicePhoto').files||[]);
+ $('invoicePhoto').value='';
  if(!files.length){pickerCancelled();return;}
- $(id).value='';
- try{return setInvoiceSelection(files,id==='invoicePDF');}
- catch(e){$('photoStatus').textContent=e.message+(invoiceFiles.length?' Previous selection kept.':' No prices calculated.');}
-}
-$('invoicePhoto').onchange=()=>chooseInvoiceFiles('invoicePhoto');
-$('invoicePDF').onchange=()=>chooseInvoiceFiles('invoicePDF');
-$('invoiceCamera').onchange=()=>{
- const captured=Array.from($('invoiceCamera').files||[]);
- $('invoiceCamera').value='';
- if(!captured.length){pickerCancelled();return;}
- try{
-  if(captured.length!==1||captured.some(f=>f.type==='application/pdf'||/\.pdf$/i.test(f.name)))throw Error('Take one invoice photo at a time.');
-  return setInvoiceSelection([...invoiceFiles,...captured],true);
- }catch(e){$('photoStatus').textContent=e.message+(invoiceFiles.length?' Previous selection kept. Clear invoice to start over.':'');}
+ try{return setInvoiceSelection([...invoiceFiles,...files]);}
+ catch(e){$('photoStatus').textContent=e.message+(invoiceFiles.length?' Previous selection kept. Tap Start over to clear the invoice.':' No prices calculated.');}
 };
 $('clearInvoice').onclick=()=>resetPhotoDraft();
 $('cancelExtraction').onclick=()=>{cancelInvoiceWork();$('photoStatus').textContent='Extraction cancelled. No inventory was changed.'};
@@ -548,34 +599,51 @@ $('tryPackSample').onclick=()=>{
  suggestFromText();
 };
 $('addInvoiceDraft').onclick=()=>{if(invoiceDrafts.length>=100)return alert('Limit 100 draft lines per invoice.');invoiceDrafts.push({name:'',qty:'',unit:'lb',price:'',yield:100,source:'',approved:false});renderInvoiceDrafts()};
-$('extractInvoice').onclick=scanInvoice;
+$('extractInvoice').onclick=()=>scanInvoice();
 async function scanInvoice(){
  const files=invoiceFiles.slice();if(!files.length){$('photoStatus').textContent='No file received. No prices calculated.';return;}
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new extraction?'))return;
- $('moreImport').open=false;stopInvoiceCamera();resetPhotoDraft(true);const generation=++invoiceGeneration;const controller=new AbortController();invoiceController=controller;
- $('extractInvoice').textContent='Scan again';
+ stopInvoiceCamera();resetPhotoDraft(true);const generation=++invoiceGeneration;const controller=new AbortController();invoiceController=controller;
+ $('extractInvoice').textContent='Submit';
  $('extractInvoice').disabled=true;$('cancelExtraction').disabled=false;$('photoStatus').textContent='Preparing invoice locally…';refreshDraftStatus();
  try{
   const result=await InvoiceExtract.extract(files,{signal:controller.signal,onProgress:message=>{if(generation===invoiceGeneration)$('photoStatus').textContent=message}});
   if(generation!==invoiceGeneration)return;
   $('extractedText').value=result.text.slice(0,200000);invoiceDrafts=[];suggestFromText();if(result.text.length>200000)draftTruncated=true;
-  if(!invoiceDrafts.length){$('moreImport').open=true;$('photoStatus').textContent='Scan read '+result.pages+' page(s), but no readable purchase lines were found. No prices calculated. Verify the photo or enter the actual invoice lines in More options.';return;}
-  $('photoStatus').textContent=result.method+' · '+result.pages+' page(s) · '+invoiceDrafts.length+' suggestions. Review every quantity and total before approving.'+(files.length>1?' Check for duplicate lines from overlapping photos.':'');
- }catch(e){if(generation===invoiceGeneration){if(e.name!=='AbortError')$('moreImport').open=true;$('photoStatus').textContent=e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' No prices calculated. Open More options to paste actual invoice text or enter lines manually.';}}
+  if(!invoiceDrafts.length&&/final totals?|total non.taxable|total taxable/i.test(draftText)){
+   $('photoStatus').textContent='This looks like a totals page. Start over with the page listing individual items. No prices calculated.';return;
+  }
+  if(!invoiceDrafts.length){$('photoStatus').textContent='Scan finished, but no readable purchase lines were found. No prices calculated. Photograph the item rows, including both price columns. Skip totals-only pages.';return;}
+  $('photoStatus').textContent=invoiceDrafts.length+' items found. Check the amounts against the photo.'+(files.length>1?' Check for duplicate lines from overlapping photos.':'');
+ }catch(e){if(generation===invoiceGeneration){$('photoStatus').textContent=e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' No prices calculated. Start over and retake the photo.';}}
  finally{if(generation===invoiceGeneration){invoiceController=null;$('extractInvoice').disabled=false;$('cancelExtraction').disabled=true;refreshDraftStatus()}}
 };
 $('stageInvoice').onclick=()=>{
  const selected=invoiceDrafts.filter(x=>x.approved);if(invoiceController||$('extractedText').value!==draftText||!selected.length||selected.some(x=>!InvoiceCore.valid(x)||(x.sku&&!InvoiceCore.validSku(x.sku))))return;
- if(pending.length&&!confirm('Replace pending inventory review with these checked invoice lines?'))return;
- importGeneration++;
+ const direct=onlyNewIngredients(selected);
  const supplier=$('invoiceSupplier').value.trim().slice(0,80);
- pending=selected.map(x=>{
+ const proposed=selected.map(x=>{
    const name=String(x.name).trim(),match=InvoiceCore.matchIngredient(x,db.inventory,supplier);
    const unresolved=!match.id&&!match.reason.startsWith('No saved match');
    return {id:uid(),name,price:Number(x.price),qty:Number(x.qty),unit:InvoiceCore.canonicalUnit(x.unit),
      yield:Number(x.yield),yieldEdited:!!x.yieldEdited,barcode:'',invoice:true,supplier,
      sku:InvoiceCore.skuKey(x.sku),matchReason:match.reason,unresolved,remember:false,existingId:match.id,approved:true};
  });
+ if(direct){
+  const review=InvoiceReview.prepare(proposed,db.inventory,db.menu);
+  if(!review.ok){$('ingredientReceipt').textContent=review.error;return;}
+  if(review.updated||!saveReviewedIngredients(review,'ingredientReceipt'))return;
+  for(const row of selected){row.saved=true;row.approved=false;}
+  if(invoiceDrafts.every(row=>row.saved)&&!unmatchedCount&&!draftTruncated)resetPhotoDraft();
+  else renderInvoiceDrafts();
+  if(pending.length)renderPending();
+  $('ingredientReceipt').textContent=selected.length===1?selected[0].name+' added to Ingredients.':selected.length+' items added to Ingredients.';
+  $('viewIngredients').classList.remove('hidden');
+  return;
+ }
+ if(pending.length&&!confirm('Replace pending inventory review with these checked invoice lines?'))return;
+ importGeneration++;
+ pending=proposed;
  renderPending();resetPhotoDraft();$('importStatus').textContent=pending.length+' checked invoice lines ready for final inventory approval. Nothing has been changed yet.';
 };
 // Restore only into a separate workspace. Validate before touching storage.
@@ -656,5 +724,6 @@ $('file').onchange=async()=>{try{
  const summary='Restore '+checked.data.inventory.length+' ingredient(s) and '+checked.data.menu.length+' recipe(s) into a NEW workspace? Your current kitchen will not be replaced.'+(checked.warnings?' '+checked.warnings+' recipe(s) need attention after restore.':'')+(checked.duplicateBarcodes?' Warning: '+checked.duplicateBarcodes+' barcode'+(checked.duplicateBarcodes===1?' is':'s are')+' shared by more than one ingredient. Every ingredient is kept, but barcode lookup and CSV barcode matching will not choose between them until you assign distinct barcodes.':'');
  if(confirm(summary)){restoreBackup(checked);alert('Backup imported into a separate workspace.')}
 }catch(e){alert('Cannot import: '+e.message)}finally{$('file').value=''}};
+if(window.matchMedia?.('(max-width:720px)').matches)show('import');
 renderI();renderM()})();
 </script></html>

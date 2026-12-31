@@ -1,19 +1,17 @@
 'use strict';
 (function () {
-  const MiB=1024*1024, maxPdfBytes=12*MiB, maxPhotoBytes=24*MiB, maxBatchBytes=60*MiB, maxPages=5, maxSide=2200;
+  const MiB=1024*1024, maxPhotoBytes=24*MiB, maxBatchBytes=60*MiB, maxPages=5, maxSide=2200;
   const isPdf=file=>file.type==='application/pdf'||/\.pdf$/i.test(file.name);
   const isPhoto=file=>/\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name)||/^image\/(?:png|jpeg|webp|heic|heif)(?:-sequence)?$/i.test(file.type);
   const isHeif=file=>/\.hei[cf]$/i.test(file.name)||/^image\/hei[cf](?:-sequence)?$/i.test(file.type);
   function validateSelection(input) {
     const files=Array.isArray(input)?input:input?[input]:[];
-    if(!files.length)throw new Error('Choose invoice photos or a PDF first.');
+    if(!files.length)throw new Error('Choose invoice photos first.');
     if(files.length>maxPages)throw new Error('Choose up to 5 photos at a time.');
-    const pdfs=files.filter(isPdf);
-    if(pdfs.length&&(files.length!==1))throw new Error('Choose one PDF by itself, or up to 5 photos of the same invoice.');
     for(const file of files){
       if(!file.size)throw new Error('An empty file was selected. Choose it again.');
-      if(!isPdf(file)&&!isPhoto(file))throw new Error('Choose JPEG, PNG, WebP or HEIC/HEIF photos, or a PDF.');
-      if(file.size>(isPdf(file)?maxPdfBytes:maxPhotoBytes))throw new Error(isPdf(file)?'Choose a PDF under 12 MB.':'Choose each photo under 24 MB. Try a cropped screenshot or smaller image.');
+      if(isPdf(file)||!isPhoto(file))throw new Error('Choose JPEG, PNG, WebP or HEIC/HEIF photos.');
+      if(file.size>maxPhotoBytes)throw new Error('Choose each photo under 24 MB. Try a cropped screenshot or smaller image.');
     }
     if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes)throw new Error('Choose photos totaling 60 MB or less.');
     return files;
@@ -56,11 +54,75 @@
       ctx.drawImage(image,0,0,canvas.width,canvas.height);return canvas;
     }finally{URL.revokeObjectURL(objectURL);}
   }
+  // Normalize faint print, suppress long grid rules and align the text baselines.
+  function tablePixels(gray,w,h){
+    const contrast=new Uint8Array(w*h).fill(255);const ink=new Uint8Array(w*h),sum=new Uint32Array(w*h);
+    for(let y=0;y<h;y++){
+      let row=0;
+      for(let x=0;x<w;x++){
+        const i=y*w+x;row+=gray[i];sum[i]=row+(y?sum[i-w]:0);
+      }
+    }
+    const r=Math.max(7,Math.round(w/100));
+    for(let y=r;y<h-r;y++)for(let x=r;x<w-r;x++){
+      const i=y*w+x,a=i-r*w,b=i+r*w;
+      const avg=(sum[b+r]-sum[a+r]-sum[b-r]+sum[a-r])/(4*r*r);
+      ink[i]=avg>80&&avg-gray[i]>28?1:0;
+      if(avg>75)contrast[i]=Math.max(0,Math.min(255,255-(avg-gray[i]-9)*2.6));
+    }
+
+    function rule(i,step,cross,len){
+      let count=0;
+      for(let j=-len;j<=len;j++){
+        const p=i+j*step;
+        if(ink[p]||ink[p-cross]||ink[p+cross])count++;
+      }
+      return count>len*1.82;
+    }
+    const points=[],len=Math.max(12,Math.round(w/70));
+    for(let i=0;i<ink.length;i++)if(ink[i]){
+      if(rule(i,w,1,len)||rule(i,1,w,len))contrast[i]=255;
+      else if(points.length<150000)points.push(i);
+    }
+    let slope=0,best=0;
+    const bins=new Int32Array(h+w);
+    for(let k=-72;k<=72;k++){
+      bins.fill(0);let score=0;
+      for(let j=0;j<points.length;j+=2){
+        const i=points[j],y=Math.floor(i/w),x=i-y*w;
+        score+=bins[Math.round(y+w/2-k*x/800)]++;
+      }
+      if(score>best){best=score;slope=k/800;}
+    }
+    const out=new Uint8Array(w*h).fill(255);
+    for(let x=0;x<w;x++){
+      const dy=(x-w/2)*slope,offset=Math.floor(dy)*w,f=dy-Math.floor(dy);
+      for(let i=x;i<ink.length;i+=w)out[i-offset]=Math.round((1-f)*contrast[i]+f*(contrast[i+w]??255));
+    }
+    return out;
+  }
+  function prepareTable(canvas){
+    const w=canvas.width,h=canvas.height,ctx=canvas.getContext('2d');
+    const pixels=ctx.getImageData(0,0,w,h),gray=new Uint8Array(w*h);
+    for(let i=0;i<gray.length;i++){
+      const j=i*4;
+      gray[i]=(pixels.data[j]*54+pixels.data[j+1]*183+pixels.data[j+2]*19)>>8;
+    }
+    const cleaned=tablePixels(gray,w,h);
+    for(let i=0,j=0;i<gray.length;i++,j+=4)pixels.data[j]=pixels.data[j+1]=pixels.data[j+2]=cleaned[i];
+    ctx.putImageData(pixels,0,0);
+    const scale=Math.min(2,3100/Math.max(w,h));
+    const zoom=document.createElement('canvas');
+    zoom.width=Math.round(w*scale);zoom.height=Math.round(h*scale);
+    const target=zoom.getContext('2d');target.imageSmoothingQuality='high';
+    target.drawImage(canvas,0,0,zoom.width,zoom.height);
+    return zoom;
+  }
   async function extract(input,{signal,onProgress=()=>{}}={}) {
-    const files=validateSelection(input),file=files[0],pdf=isPdf(file);
+    const files=validateSelection(input);
     let photoLabel='';
-    let worker=null,pdfDocument=null,loadingTask=null,renderTask=null;
-    const abort=()=>{try{renderTask?.cancel();}catch{};if(worker)worker.terminate().catch(()=>{});if(loadingTask)loadingTask.destroy().catch(()=>{});};
+    let worker=null;
+    const abort=()=>{if(worker)worker.terminate().catch(()=>{});};
     signal?.addEventListener('abort',abort,{once:true});
     async function recognize(canvas) {
       check(signal);
@@ -79,11 +141,22 @@
         check(signal);
       }
       const result=await worker.recognize(canvas);check(signal);
-      return result.data.text||'';
+      const raw=result.data.text||'',parser=window.InvoiceCore;
+      if(!parser||canvas.width<320||canvas.height<100)return raw;
+      const initial=parser.suggestions(raw);
+      if(initial.rows.length&&!/unit\s*price|extended\s*price|\d{10,14}\s+\d{4,8}/i.test(raw))return raw;
+      onProgress('Reading item and price columns…');
+      let zoom;
+      try{zoom=prepareTable(canvas);}catch{check(signal);return raw;}
+      try{
+        const retry=await worker.recognize(zoom,{tessedit_pageseg_mode:'6'});check(signal);
+        const alternate=retry.data.text||'',parsed=parser.suggestions(alternate);
+        // Never merge guesses from different passes or count an item twice.
+        return parsed.rows.length>initial.rows.length?alternate:raw;
+      }finally{zoom.width=zoom.height=1;}
     }
     try{
       check(signal);
-      if(!pdf){
         const pages=[];
         for(let i=0;i<files.length;i++){
           check(signal);
@@ -95,40 +168,9 @@
           finally{if(canvas)canvas.width=canvas.height=1;}
         }
         return {text:pages.join('\n\n'),pages:pages.length,method:'English image OCR'};
-      }
-      onProgress('Opening PDF on this device…');
-      const pdfjs=await import(asset('pdf/pdf.min.mjs'));
-      check(signal);
-      pdfjs.GlobalWorkerOptions.workerSrc=asset('pdf/pdf.worker.min.mjs');
-      const bytes=new Uint8Array(await file.arrayBuffer());check(signal);
-      loadingTask=pdfjs.getDocument({data:bytes,isEvalSupported:false,enableXfa:false,
-        cMapUrl:asset('pdf/cmaps/'),cMapPacked:true,standardFontDataUrl:asset('pdf/standard_fonts/'),wasmUrl:asset('pdf/wasm/')});
-      pdfDocument=await loadingTask.promise;check(signal);
-      if(pdfDocument.numPages>maxPages)throw new Error('This preview supports up to 5 pages per PDF. Split longer invoices into smaller files.');
-      let usedOCR=false,usedText=false;const pages=[];
-      for(let i=1;i<=pdfDocument.numPages;i++){
-        check(signal);onProgress('Reading PDF page '+i+' of '+pdfDocument.numPages+'…');
-        const page=await pdfDocument.getPage(i);
-        try{
-          let content=await page.getTextContent();
-          let text=window.InvoiceCore.pdfLines(content.items);
-          // OCR scanned pages with little or no selectable text. For mixed pages,
-          // selectable text is preserved and the user may separately upload a page image.
-          if(text.replace(/\s/g,'').length<35){
-            usedOCR=true;
-            const base=page.getViewport({scale:1}),scale=Math.min(2.5,maxSide/Math.max(base.width,base.height));
-            const viewport=page.getViewport({scale}),{canvas,ctx}=scaledCanvas(viewport.width,viewport.height);
-            try{renderTask=page.render({canvas,canvasContext:ctx,viewport});await renderTask.promise;renderTask=null;check(signal);text=await recognize(canvas);}
-            finally{canvas.width=canvas.height=1;}
-          }else usedText=true;
-          pages.push(text);
-        }finally{page.cleanup();}
-      }
-      return {text:pages.join('\n\n'),pages:pages.length,method:usedOCR?(usedText?'PDF text + English OCR':'English scanned-PDF OCR'):'Selectable PDF text'};
     }finally{
       signal?.removeEventListener('abort',abort);
       if(worker)try{await worker.terminate();}catch{}
-      if(loadingTask)try{await loadingTask.destroy();}catch{}
     }
   }
   window.InvoiceExtract={extract,validateSelection};

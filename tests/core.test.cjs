@@ -235,13 +235,6 @@ test('invoice draft validation requires explicit valid ingredient values', () =>
  for(const change of [{qty:0},{price:''},{price:null},{price:-1},{unit:'constructor'},{yield:101},{name:' '}])
    assert.equal(InvoiceCore.valid({...good,...change}),false);
 });
-test('positioned PDF text runs are assembled into visual rows', () => {
- const item=(str,x,y,width)=>({str,transform:[1,0,0,1,x,y],width});
- assert.equal(InvoiceCore.pdfLines([
-   item('48.00',340,650,50),item('Turkey breast',30,650,100),item('INVOICE',30,710,100),item('10 lb',230,649.5,45)
- ]),'INVOICE\nTurkey breast 10 lb 48.00');
-});
-
 test('OCR lookalike unit correction is explicitly warned and remains unchecked', () => {
  const result=InvoiceCore.suggestions('Turkey breast 10 1b 48.00');
  assert.equal(result.rows[0].unit,'lb');
@@ -872,12 +865,11 @@ test('invoice file validation accepts multiple iPhone photos and bounded image b
  const first={name:'IMG_1001.HEIC',type:'image/heic',size:8*MB},second={name:'IMG_1002.HEIF',type:'',size:18*MB};
  assert.equal(check([first,second]).length,2);
  assert.equal(check({name:'page.jpg',type:'image/jpeg',size:24*MB}).length,1);
- assert.equal(check({name:'invoice.pdf',type:'application/pdf',size:12*MB}).length,1);
- assert.throws(()=>check([first,{name:'invoice.pdf',type:'application/pdf',size:MB}]),/one PDF by itself/);
+ assert.throws(()=>check({name:'invoice.pdf',type:'application/pdf',size:MB}),/Choose JPEG/);
+ assert.throws(()=>check([first,{name:'invoice.pdf',type:'application/pdf',size:MB}]),/Choose JPEG/);
  assert.throws(()=>check(Array(6).fill(first)),/up to 5 photos/);
  assert.throws(()=>check([{...first,size:24*MB+1}]),/under 24 MB/);
  assert.throws(()=>check([{...second,size:21*MB},{...second,size:21*MB},{...second,size:21*MB}]),/60 MB/);
- assert.throws(()=>check({name:'invoice.pdf',type:'application/pdf',size:12*MB+1}),/under 12 MB/);
  assert.throws(()=>check({name:'wrong.txt',type:'text/plain',size:25}),/Choose JPEG/);
  assert.throws(()=>check({...first,size:0}),/empty file/);
 });
@@ -903,32 +895,85 @@ test('multi-photo extractor opens each file in order, reuses one worker, and doe
  assert.equal(calls.at(-1),'terminate');
 });
 
-test('primary camera and PDF scan automatically and discard stale or cancelled results',async()=>{
+test('successive photos wait for Submit and discard stale or cancelled results',async()=>{
  const {context,ids,engine}=setup();
  const scans=[];
  Object.assign(context,{AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
   InvoiceExtract:{validateSelection(){},extract(files,{signal}){
    return new Promise(resolve=>scans.push({files,signal,resolve}));
   }}});
- const camera=ids.get('invoiceCamera'),pdf=ids.get('invoicePDF');
+ const camera=ids.get('invoicePhoto');
  camera.files=[];camera.onchange();assert.equal(scans.length,0);
  camera.files=[{name:'photo.jpg',type:'image/jpeg'}];
- const first=camera.onchange();
+ camera.onchange();assert.equal(scans.length,0);
+ const first=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].files[0].name,'photo.jpg');
- pdf.files=[{name:'invoice.pdf',type:'application/pdf'}];
- const second=pdf.onchange();
+ camera.files=[{name:'second.jpg',type:'image/jpeg'}];
+ camera.onchange();const second=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].signal.aborted,true);
- assert.equal(scans[1].files.length,1);
- assert.equal(scans[1].files[0].name,'invoice.pdf');
+ assert.equal(scans[1].files.length,2);
+ assert.equal(scans[1].files[1].name,'second.jpg');
  const result={method:'test',pages:1,text:'Cheese 10 lb 42.00'};
  scans[1].resolve(result);await second;
  scans[0].resolve({...result,text:'Turkey 10 lb 48.00'});await first;
  assert.equal(ids.get('extractedText').value,result.text);
  assert.equal(ids.get('invoiceDrafts').children.length,1);
  assert.equal(ids.get('stageInvoice').disabled,true);
- const third=pdf.onchange();ids.get('clearInvoice').onclick();
+ camera.onchange();const third=ids.get('extractInvoice').onclick();ids.get('clearInvoice').onclick();
  assert.equal(scans[2].signal.aborted,true);
  scans[2].resolve(result);await third;
  assert.equal(ids.get('extractedText').value,'');
  assert.equal(engine.getInventory().length,0);
+});
+
+test('distributor table uses verified rightmost prices and keeps retail, fees and totals out',()=>{
+ const report=InvoiceCore.suggestions([
+  'UPC Item No. Qty Unit Pack Size Description Unit Retail GP% Unit Price Extended Price',
+  '000000000101 555001 3 EA 1 17.97 SAMPLE APPLES 5.99 40.0 3.50 10.50',
+  '000000000102 555002 2 CS 15 20.00 SAMPLE ROOTS 15 LB 2.33 15.1 10.75 $ 21.50',
+  '000000000103 555003 2 CS 12 19.00 SAMPLE PEARS 2.33 15.1 10.75 21.50',
+  '000000000104 555004 3 EA 1 17.97 SAMPLE BANANAS 5.99 40.0 3.50 10.58',
+  '000000000105 555005 1 CS 1 .00 FUEL CHARGE 12.50 12.50',
+  '4.5 LB SAMPLE CHEESE 3.00 13.50',
+  'TOTALS FOR: 13 DAIRY 180.50','Total Non-Taxable 200.99 250.99',
+  'Final Totals 200.99 250.99 50.00 19.92'
+ ].join('\n'));
+ assert.deepEqual(report.rows.map(r=>[r.name,r.qty,r.unit,r.price,r.approved]),[
+  ['SAMPLE APPLES',3,'each',10.5,false],['SAMPLE ROOTS 15 LB',30,'lb',21.5,false],
+  ['SAMPLE PEARS','','',21.5,false],['SAMPLE CHEESE',4.5,'lb',13.5,false]
+ ]);
+ assert.equal(InvoiceCore.valid(report.rows[2]),false);
+ assert.equal(report.rows[2].printedRate,10.75);
+});
+
+
+test('fuel, energy and delivery surcharges are not read as ingredients on any text parser path',()=>{
+ const charges=[
+  'Fuel surcharge 1 each 3.50','FUEL SURCHG 1 each 3.50','Fuel Chg 1 each 3.50','Fuel Chg 3.50',
+  'Delivery/fuel fee 1 each 5.00','Energy surcharge 1 each 2.00','Surcharge - fuel 1 each 3.50',
+  'Fuel Surcharge 2 cases 1 each 3.00 6.00','Fuel surcharge 1 ea 3.50 3.50','SKU FUEL-1 | Fuel surcharge 1 each 3.50',
+  'FUEL SURCHARGE: 3.50','Delivery fee 1 each 4.00','Energy charge 1 each 2.25'
+ ];
+ for(const line of charges){
+  const r=InvoiceCore.suggestions('Turkey breast 10 lb 48.00\n'+line+'\nSUBTOTAL 48.00');
+  assert.deepEqual(r.rows.map(x=>x.name),['Turkey breast'],line);
+ }
+ // Distributor table path already excluded fuel charges; keep it that way.
+ const table=InvoiceCore.suggestions('000000000101 555001 3 EA 1 17.97 SAMPLE APPLES 5.99 40.0 3.50 10.50\n000000000105 555005 1 EA 1 .00 FUEL SURCHARGE 12.50 12.50');
+ assert.deepEqual(table.rows.map(x=>x.name),['SAMPLE APPLES']);
+});
+
+test('real ingredients whose names loosely contain fuel, energy, delivery or charge words are kept',()=>{
+ const keep=['Fuel 1 gal 3.50','Sterno fuel 24 each 36.00','Energy drink 12 each 18.00','Energy bars 6 each 9.00',
+  'Delivery bags 100 each 12.00','Fuel pellets 1 lb 5.00','Coffee 2 lb 20.00','Charge card sleeves 1 each 2.00'];
+ for(const line of keep){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+ }
+});
+
+test('supplier CSV rows that are fuel or delivery surcharges are left out, other rows kept',()=>{
+ const {engine}=setup();
+ const rows=engine.parsedCSV('name,price,quantity,unit\nTurkey breast,48,10,lb\nFuel surcharge,3.50,1,each\nFUEL SURCHG,3.50,1,each\nDelivery/fuel fee,5,1,each\nSterno fuel,36,24,each\nEnergy drink,18,12,each\n');
+ assert.equal(rows.map(r=>r.name).join('|'),'Turkey breast|Sterno fuel|Energy drink');
 });
