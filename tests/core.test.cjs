@@ -899,17 +899,17 @@ test('successive photos wait for Submit and discard stale or cancelled results',
  const {context,ids,engine}=setup();
  const scans=[];
  Object.assign(context,{AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
-  InvoiceExtract:{validateSelection(){},extract(files,{signal}){
+  InvoiceExtract:{validateSelection(){},verifySelection:async f=>f,extract(files,{signal}){
    return new Promise(resolve=>scans.push({files,signal,resolve}));
   }}});
  const camera=ids.get('invoicePhoto');
- camera.files=[];camera.onchange();assert.equal(scans.length,0);
+ camera.files=[];await camera.onchange();assert.equal(scans.length,0);
  camera.files=[{name:'photo.jpg',type:'image/jpeg'}];
- camera.onchange();assert.equal(scans.length,0);
+ await camera.onchange();await Promise.resolve();assert.equal(scans.length,0);
  const first=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].files[0].name,'photo.jpg');
  camera.files=[{name:'second.jpg',type:'image/jpeg'}];
- camera.onchange();const second=ids.get('extractInvoice').onclick();
+ await camera.onchange();await Promise.resolve();const second=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].signal.aborted,true);
  assert.equal(scans[1].files.length,2);
  assert.equal(scans[1].files[1].name,'second.jpg');
@@ -919,7 +919,7 @@ test('successive photos wait for Submit and discard stale or cancelled results',
  assert.equal(ids.get('extractedText').value,result.text);
  assert.equal(ids.get('invoiceDrafts').children.length,1);
  assert.equal(ids.get('stageInvoice').disabled,true);
- camera.onchange();const third=ids.get('extractInvoice').onclick();ids.get('clearInvoice').onclick();
+ await camera.onchange();await Promise.resolve();const third=ids.get('extractInvoice').onclick();ids.get('clearInvoice').onclick();
  assert.equal(scans[2].signal.aborted,true);
  scans[2].resolve(result);await third;
  assert.equal(ids.get('extractedText').value,'');
@@ -1005,4 +1005,101 @@ test('supplier CSV rows that are fuel or delivery surcharges are left out, other
  const {engine}=setup();
  const rows=engine.parsedCSV('name,price,quantity,unit\nTurkey breast,48,10,lb\nFuel surcharge,3.50,1,each\nFUEL SURCHG,3.50,1,each\nDelivery/fuel fee,5,1,each\nSterno fuel,36,24,each\nEnergy drink,18,12,each\n');
  assert.equal(rows.map(r=>r.name).join('|'),'Turkey breast|Sterno fuel|Energy drink');
+});
+
+test('P0 adversarial processing boundary: direct calls with null, [], fake File, zero-byte, oversized, renamed .jpg and truncated JPEG reject cleanly',async()=>{
+ const context=vm.createContext({
+  URL,DOMException,
+  window:{},
+  document:{baseURI:'https://example.test/',createElement:()=>({width:0,height:0,getContext:()=>({fillRect(){},drawImage(){}})})},
+  createImageBitmap:async f=>{
+   const bytes=new Uint8Array(await f.arrayBuffer());
+   if(bytes.length>=2&&bytes[0]===0xff&&bytes[1]===0xd8)return {width:100,height:100,close(){}};
+   throw Error('not an image');
+  },
+  Image:class{set src(v){this.onerror();}}
+ });
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const {validateSelection,verifySelection,extract,verifyPdfHeader,extractPdf}=context.window.InvoiceExtract;
+ assert.throws(()=>validateSelection(null),/Choose invoice photos first/);
+ assert.throws(()=>validateSelection([null]),/invalid file/i);
+ assert.throws(()=>validateSelection([{name:'a.jpg',type:'image/jpeg',size:NaN}]),/empty file/i);
+ const fakeFile={name:'fake.jpg',type:'image/jpeg',size:256};
+ const zeroJpg=new Blob([],{type:'image/jpeg'});Object.assign(zeroJpg,{name:'empty.jpg'});
+ const renamedTxt=new Blob(['<html>not an image</html>'],{type:'image/jpeg'});Object.assign(renamedTxt,{name:'invoice.jpg'});
+ const truncatedJpeg=new Blob([new Uint8Array([0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01,0x01,0x00])],{type:'image/jpeg'});Object.assign(truncatedJpeg,{name:'truncated.jpg'});
+ const completeJpeg=new Blob([new Uint8Array([0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01,0xff,0xd9])],{type:'image/jpeg'});Object.assign(completeJpeg,{name:'complete.jpg'});
+ const oversizedPhoto={name:'huge.jpg',type:'image/jpeg',size:25*1024*1024,slice(){return this;},arrayBuffer:async()=>new ArrayBuffer(0)};
+ assert.equal((await verifySelection([completeJpeg])).length,1);
+ for(const fn of [verifySelection,extract]){
+  await assert.rejects(fn(null),/Choose invoice photos first/);
+  await assert.rejects(fn([]),/Choose invoice photos first/);
+  await assert.rejects(fn([fakeFile]),/invalid or unreadable file/i);
+  await assert.rejects(fn([zeroJpg]),/empty file/i);
+  await assert.rejects(fn([renamedTxt]),/Unsupported or unreadable image/i);
+  await assert.rejects(fn([truncatedJpeg]),/Truncated or incomplete JPEG/i);
+  await assert.rejects(fn([oversizedPhoto]),/under 24 MB/i);
+ }
+ // Item 4: header-only PDF check explicitly distinguishes "looks like a PDF" from confirmed readability.
+ const headerOnlyPdf=new Blob(['%PDF-1.4\ngarbage'],{type:'application/pdf'});Object.assign(headerOnlyPdf,{name:'header-only.pdf'});
+ const headerCheck=await verifyPdfHeader(headerOnlyPdf);
+ assert.equal(headerCheck.headerValid,true);
+ assert.equal(headerCheck.confirmedReadable,false);
+ assert.match(headerCheck.status,/Looks like a PDF/i);
+ const notPdf=new Blob(['not a pdf'],{type:'application/pdf'});Object.assign(notPdf,{name:'fake.pdf'});
+ await assert.rejects(verifyPdfHeader(notPdf),/not a readable PDF/i);
+ await assert.rejects(extractPdf(null),/Choose a PDF or CSV file first/i);
+ await assert.rejects(extractPdf({name:'fake.pdf',type:'application/pdf',size:100}),/invalid or unreadable file/i);
+});
+
+test('Item 7 multi-line invoice extraction verifies name, qty, unit, unit price, extended total and flags uncertain values instead of guessing',()=>{
+ const invoiceText=[
+  'SYNTHETIC DISTRIBUTOR INVOICE',
+  'Turkey breast 10 lb 4.80 48.00',
+  'SKU CHED-10 | Cheddar cheese 2 cases 2 x 5 lb 21.00 42.00',
+  '000000000101 555001 4 LB 1 6.00 SAMPLE BEEF 4.00 20.0 3.50 14.00',
+  '000000000103 555003 2 CS 12 19.00 SAMPLE PEARS 2.33 15.1 10.75 21.50',
+  '000000000104 555004 3 BA 1 4.00 SAMPLE HERBS 2.00 10.0 2.50 7.50',
+  'Bad math bacon 10 lb 5.00 99.00',
+  'Fuel surcharge 1 each 4.50',
+  'SUBTOTAL 133.00'
+ ].join('\n');
+ const res=InvoiceCore.suggestions(invoiceText);
+ // 5 parsed lines (bad-math skipped, fuel surcharge excluded)
+ assert.equal(res.rows.length,5);
+ assert.equal(res.skippedCount,1);
+ assert.match(res.skipped[0],/Bad math bacon/);
+ // Line 1: standard unit price * qty = extended total
+ assert.equal(res.rows[0].name,'Turkey breast');
+ assert.equal(res.rows[0].qty,10);
+ assert.equal(res.rows[0].unit,'lb');
+ assert.equal(res.rows[0].price,48);
+ assert.equal(res.rows[0].approved,false);
+ // Line 2: explicit pack conversion with SKU & warning
+ assert.equal(res.rows[1].name,'Cheddar cheese');
+ assert.equal(res.rows[1].sku,'CHED-10');
+ assert.equal(res.rows[1].qty,20);
+ assert.equal(res.rows[1].unit,'lb');
+ assert.equal(res.rows[1].price,42);
+ assert.match(res.rows[1].warning,/Explicit pack conversion/);
+ // Line 3: distributor table with unit price (printedRate) and extended total
+ assert.equal(res.rows[2].name,'SAMPLE BEEF');
+ assert.equal(res.rows[2].qty,4);
+ assert.equal(res.rows[2].unit,'lb');
+ assert.equal(res.rows[2].printedRate,3.5);
+ assert.equal(res.rows[2].price,14);
+ // Line 4: case without clear size -> qty & unit left blank and flagged, never guessed
+ assert.equal(res.rows[3].name,'SAMPLE PEARS');
+ assert.equal(res.rows[3].qty,'');
+ assert.equal(res.rows[3].unit,'');
+ assert.equal(res.rows[3].printedRate,10.75);
+ assert.equal(res.rows[3].price,21.5);
+ assert.match(res.rows[3].warning,/case\(s\).*enter total weight or count and unit/i);
+ // Line 5: uncertain unit BA -> unit left blank and flagged, never guessed
+ assert.equal(res.rows[4].name,'SAMPLE HERBS');
+ assert.equal(res.rows[4].qty,3);
+ assert.equal(res.rows[4].unit,'');
+ assert.equal(res.rows[4].printedRate,2.5);
+ assert.equal(res.rows[4].price,7.5);
+ assert.match(res.rows[4].warning,/Unit unclear/i);
 });
