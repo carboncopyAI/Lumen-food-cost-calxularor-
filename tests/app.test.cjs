@@ -849,21 +849,26 @@ test('blank or cancelled invoice selection never generates example prices; clear
 test('one live camera capture starts OCR and releases the stream',{timeout:150000},async t=>{
  const p=await setup(t);await p.click('#tabImport');
  // Emulate a browser media stream with a synthetic document, not a real camera or network.
- await p.evaluate(()=>{
-  const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=400;
-  const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,1200,400);
-  ctx.fillStyle='black';ctx.font='bold 48px Arial';ctx.fillText('Sample material 10 lb 63.25',30,100);
+ const invoice=await sampleImage(p);
+ await p.evaluate(async source=>{
+  const image=new Image();image.src='data:image/png;base64,'+source;await image.decode();
+  const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+  const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
   const stream=canvas.captureStream(8);
   window.__testInvoiceStream=stream;
   Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>stream});
-  window.__testInvoicePaint=setInterval(()=>{ctx.fillStyle='black';ctx.fillRect(0,0,2,2)},100);
- });
+  window.__testInvoicePaint=setInterval(()=>ctx.drawImage(image,0,0),100);
+ },invoice.toString('base64'));
  await p.click('#startInvoiceCamera');
  await p.waitForFunction(()=>!document.querySelector('#captureInvoiceFrame').disabled&&document.querySelector('#invoiceVideo').videoWidth>0);
  await p.click('#captureInvoiceFrame');
  await p.waitForFunction(()=>document.querySelector('#invoiceSelection').textContent.includes('invoice-page-1.jpg'));
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,null,{timeout:120000});
  assert.match(await p.textContent('#photoStatus'),/English image OCR/);
+ const raw=await p.inputValue('#extractedText');
+ assert.match(raw,/Turkey breast\s+10\s+pounds\s+48\.00/i);
+ assert.match(raw,/Cheddar cheese\s+10\s+pounds\s+42\.00/i);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
  assert.equal(await p.locator('#invoiceDrafts input:checked').count(),0);
  await p.waitForFunction(()=>document.querySelector('#invoicePreview').naturalWidth>0);
  await p.click('#clearInvoice');
