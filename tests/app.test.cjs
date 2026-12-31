@@ -944,12 +944,21 @@ test('new recipe lines require an explicit ingredient and amount',async t=>{
 });
 test('phone shows camera and upload side by side and waits for Submit',async t=>{
  const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.reload();
- assert.equal(await p.locator('#importView .photoActions > :visible').count(),2);
- const camera=await p.locator('#startInvoiceCamera').boundingBox();
+ // Lumen d7a314a keeps the native camera input visible even when live getUserMedia exists.
+ const liveOk=await p.evaluate(()=>!!navigator.mediaDevices?.getUserMedia);
+ assert.equal(await p.locator('#importView .photoActions > :visible').count(),liveOk?3:2);
+ const native=await p.locator('#nativeCameraPick').boundingBox();
  const upload=await p.locator('#uploadPhoto').boundingBox();
- assert.equal(camera.y,upload.y);assert.ok(upload.x>camera.x);
+ assert.equal(native.y,upload.y);assert.ok(upload.x>native.x);
  assert.ok(upload.x+upload.width<=390);
- assert.equal(await p.isVisible('#startInvoiceCamera'),true);
+ assert.equal(await p.locator('#invoiceCamera').getAttribute('capture'),'environment');
+ assert.notEqual(await p.locator('#invoiceCamera').evaluate(el=>getComputedStyle(el).display),'none');
+ if(liveOk){
+  const live=await p.locator('#startInvoiceCamera').boundingBox();
+  assert.ok(live.y+live.height<=native.y);
+  assert.match(await p.textContent('#startInvoiceCamera'),/Open live camera/);
+  assert.equal(await p.isVisible('#startInvoiceCamera'),true);
+ }
  assert.notEqual(await p.locator('#invoicePhoto').evaluate(el=>getComputedStyle(el).display),'none');
  assert.equal(await p.isVisible('#tabInv'),false);
  assert.equal(await p.isVisible('#newProfile'),false);
@@ -1052,7 +1061,10 @@ test('desktop Import tab offers PDF or CSV import; phone keeps the single camera
  assert.match(await p.textContent('#importInvoiceFile'),/Import PDF or CSV/);
  await p.setViewportSize({width:390,height:844});
  assert.equal(await p.isVisible('#desktopInvoiceImport'),false);
- assert.equal(await p.locator('#importView .photoActions > :visible').count(),2);
+ const liveOk=await p.evaluate(()=>!!navigator.mediaDevices?.getUserMedia);
+ assert.equal(await p.locator('#importView .photoActions > :visible').count(),liveOk?3:2);
+ assert.equal(await p.isVisible('#nativeCameraPick'),true);
+ assert.equal(await p.isVisible('#uploadPhoto'),true);
  await p.setViewportSize({width:1280,height:800});
  const touch=await browser.newPage({viewport:{width:1024,height:768},hasTouch:true,isMobile:false});
  t.after(()=>touch.close());
@@ -1459,4 +1471,32 @@ test('P0 Item 7: multi-line invoice extraction across PDF text and CSV verifies 
  assert.equal(await p.locator('#invoiceDraft-1-qty').inputValue(), '36');
  assert.equal(await p.locator('#invoiceDraft-1-unit').inputValue(), 'each');
  assert.equal(await p.locator('#invoiceDraft-1-price').inputValue(), '24');
+});
+
+test('declining a replacement keeps checked suggestions and the verified selection', async t => {
+ const p = await setup(t);
+ await p.click('#tabImport');
+ const jpeg = await sampleImage(p, 'jpeg');
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'verified.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled);
+ await p.click('#extractInvoice');
+ await p.waitForFunction(() => document.querySelectorAll('#invoiceDrafts .list').length > 0, null, { timeout: 120000 });
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ const checkedBefore = await p.locator('#invoiceDrafts input[type=checkbox]:checked').count();
+ assert.ok(checkedBefore >= 1);
+ const selectionBefore = await p.textContent('#invoiceSelection');
+ const statusBefore = await p.textContent('#photoStatus');
+ const draftsBefore = await p.locator('#invoiceDrafts .list').count();
+
+ let asked = '';
+ p.once('dialog', d => { asked = d.message(); return d.dismiss(); });
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'replacement.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+ await p.waitForTimeout(250);
+ assert.match(asked, /Replace checked suggestions with a new scan/);
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), draftsBefore);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), checkedBefore);
+ assert.equal(await p.textContent('#invoiceSelection'), selectionBefore);
+ assert.match(await p.textContent('#invoiceSelection'), /verified\.jpg/);
+ assert.equal(await p.textContent('#photoStatus'), statusBefore);
+ assert.equal(await p.isDisabled('#extractInvoice'), false);
 });
