@@ -57,7 +57,7 @@ test('ingredient yield, recipe pricing, margin and persistence', async t => {
   await ingredient(p);
   await p.click('#tabMenu');
   await p.click('#newMenu');
-  await p.fill('#mName','Demo sandwich');
+  await p.fill('#mName','Demo sandwich');await p.locator('#recipeLines select').first().selectOption({label:'Turkey'});
   await p.locator('#recipeLines input').fill('4');
   await p.locator('#recipeLines select').nth(1).selectOption('oz');
   await p.fill('#mSell','6');
@@ -280,7 +280,7 @@ test('ambiguous or incompatible matches require explicit resolution; drafts rema
 
 test('price watch tracks approved cost changes, recipe impact, thresholds and persistence',async t=>{
  const p=await setup(t);await ingredient(p);
- await p.click('#tabMenu');await p.click('#newMenu');await p.fill('#mName','Demo sandwich');await p.locator('#recipeLines input').fill('4');
+ await p.click('#tabMenu');await p.click('#newMenu');await p.fill('#mName','Demo sandwich');await p.locator('#recipeLines select').first().selectOption({label:'Turkey'});await p.locator('#recipeLines input').fill('4');
  await p.locator('#recipeLines select').nth(1).selectOption('oz');await p.fill('#mSell','6');await p.fill('#mTarget','30');await p.click('#saveMenu');
  await p.click('#tabImport');await loadCsv(p,'name,price,quantity,unit,yield\nTurkey,72,10,lb,80\n');
  await p.click('#tabWatch');assert.match(await p.textContent('#watchSummary'),/No latest recorded cost increases/);
@@ -908,4 +908,38 @@ test('a failed re-extraction never leaves old draft pricing or permits staging',
  assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
  assert.equal(await p.locator('#invoiceBreakdown').isVisible(),false);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
+});
+
+test('new recipe lines require an explicit ingredient and amount',async t=>{
+ const p=await setup(t);await ingredient(p);await p.click('#tabMenu');await p.click('#newMenu');
+ for(const n of [0,1]){
+  if(n)await p.click('#addLine');
+  const row=p.locator('#recipeLines .recipeRow').nth(n);
+  assert.equal(await row.locator('select').first().inputValue(),'');
+  assert.equal(await row.locator('input').inputValue(),'');
+  await row.locator('select').first().selectOption({label:'Turkey'});
+  assert.equal(await p.textContent('#servingResult'),'—');
+  await row.locator('input').fill('4');
+  assert.notEqual(await p.textContent('#servingResult'),'—');
+ }
+});
+test('pasting photos after a cancelled picker queues pages without creating prices',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ await p.locator('#invoicePhoto').dispatchEvent('cancel');
+ const paste=photo=>p.locator('#pasteInvoice').evaluate((el,photo)=>{
+  const data=new DataTransfer();
+  if(photo){
+   const png=atob(document.createElement('canvas').toDataURL().split(',')[1]);
+   data.items.add(new File([Uint8Array.from(png,c=>c.charCodeAt(0))],'image.png',{type:'image/png'}));
+  }else data.setData('text/plain','Turkey 10 lb 48.00');
+  el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
+ },photo);
+ await paste(false);assert.equal(await p.isDisabled('#extractInvoice'),true);
+ await paste(true);await paste(true);
+ assert.match(await p.textContent('#invoiceSelection'),/^2 file/);
+ await p.locator('#invoicePreview').evaluate(img=>img.decode());
+ assert.equal(await p.isDisabled('#extractInvoice'),false);
+ assert.equal(await p.inputValue('#extractedText'),'');
+ assert.equal(await p.locator('#pendingRows .list').count(),0);
+ await p.click('#clearInvoice');assert.equal(await p.isDisabled('#extractInvoice'),true);
 });
