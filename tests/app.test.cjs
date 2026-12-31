@@ -197,14 +197,22 @@ test('photo stays unchecked until reviewed and approved', {timeout:150000}, asyn
  assert.equal(await p.isDisabled('#stageInvoice'),true);
  assert.equal(await p.locator('#pendingRows .list').count(),0);
  await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ assert.equal(await p.textContent('#stageInvoice'),'Add to Ingredients');
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'),/Turkey breast added to Ingredients/i);
+ assert.equal(await p.locator('#pendingRows .list').count(),0);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),1);
+ await p.click('#viewIngredients');
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$48\.00/s);
+ assert.doesNotMatch(await p.textContent('#invList'),/Cheddar cheese/);
+ await p.reload();
+ assert.match(await p.textContent('#invList'),/Turkey breast.*\$48\.00/s);
+ await p.click('#tabImport');
+ await setInput(p,'#extractedText','Turkey breast 10 lb 63.00');await suggest(p);
+ await p.locator('#invoiceDrafts input[type=checkbox]').check();
+ assert.equal(await p.textContent('#stageInvoice'),'Review price updates');
  await p.click('#stageInvoice');
  assert.equal(await p.locator('#pendingRows .list').count(),1);
- await p.click('#tabInv');
- assert.match(await p.textContent('#invList'),/No ingredients yet/);
- await p.click('#tabImport');
- const accept=d=>d.accept();p.on('dialog',accept);
- await p.click('#applyUpdates');p.off('dialog',accept);
- await p.click('#tabInv');
  assert.match(await p.textContent('#invList'),/Turkey breast.*\$48\.00/s);
 });
 test('English OCR reads a synthetic photo without external network requests', {timeout:150000}, async t=>{
@@ -981,4 +989,21 @@ test('a case without a clear size shows its price but needs an explicit quantity
  assert.equal(await check.isDisabled(),false);
  assert.equal(await check.isChecked(),false);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
+});
+
+test('new scanned ingredients survive a failed save and retry as a single batch',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ await setInput(p,'#extractedText','Lentils 10 lb 20.00\nCarrots 5 lb 4.00');await suggest(p);
+ for(const check of await p.locator('#invoiceDrafts input[type=checkbox]').all())await check.check();
+ await p.evaluate(()=>{
+  const original=Storage.prototype.setItem;
+  Storage.prototype.setItem=function(){Storage.prototype.setItem=original;throw Error('quota')};
+ });
+ p.once('dialog',d=>d.accept());await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'),/Could not save/);
+ assert.equal(await p.locator('#invoiceDrafts input:checked').count(),2);
+ assert.match(await p.textContent('#invList'),/No ingredients yet/);
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'),/2 items added/);
+ await p.reload();assert.equal(await p.textContent('#invCount'),'(2)');
 });
