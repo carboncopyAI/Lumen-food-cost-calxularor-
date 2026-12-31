@@ -935,9 +935,13 @@ test('new recipe lines require an explicit ingredient and amount',async t=>{
   assert.notEqual(await p.textContent('#servingResult'),'—');
  }
 });
-test('phone import starts with one scan bar and hides secondary tools',async t=>{
+test('phone shows camera and upload side by side and waits for Submit',async t=>{
  const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.reload();
- assert.equal(await p.locator('#importView button:visible').count(),1);
+ assert.equal(await p.locator('#importView button:visible').count(),2);
+ const camera=await p.locator('#startInvoiceCamera').boundingBox();
+ const upload=await p.locator('#uploadPhoto').boundingBox();
+ assert.equal(camera.y,upload.y);assert.ok(upload.x>camera.x);
+ assert.ok(upload.x+upload.width<=390);
  assert.equal(await p.isVisible('#startInvoiceCamera'),true);
  assert.equal(await p.isVisible('#tabInv'),false);
  assert.equal(await p.isVisible('#newProfile'),false);
@@ -945,6 +949,16 @@ test('phone import starts with one scan bar and hides secondary tools',async t=>
   assert.equal(await p.locator('#'+id).isVisible(),false,id);
  }
  assert.equal(await p.locator('#importView textarea,#importView input[type=file],#moreImport').count(),0);
+ const [picker]=await Promise.all([p.waitForEvent('filechooser'),p.click('#uploadPhoto')]);
+ assert.equal(picker.isMultiple(),true);
+ await picker.setFiles({name:'receipt.png',mimeType:'image/png',buffer:await sampleImage(p)});
+ await p.locator('#invoicePreview').evaluate(img=>img.decode());
+ assert.equal(await p.inputValue('#extractedText'),'');
+ assert.equal(await p.isEnabled('#extractInvoice'),true);
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,null,{timeout:120000});
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),2);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
 });
 
 test('a failed or unreadable scan offers a retake without showing import tools',async t=>{
