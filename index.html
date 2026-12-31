@@ -5,7 +5,7 @@
 .camera-pick{position:relative;display:inline-flex;align-items:center;background:#a5e9d2;color:#10271e;font-weight:750;padding:11px 15px;border-radius:10px;font-size:inherit;margin:0;overflow:hidden;cursor:pointer}.camera-pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0}.camera-pick:focus-within{outline:2px solid #d4fff1;outline-offset:3px}
 </style><header><div><div class="brand">◈ LUMEN LABS · COST ENGINE</div><div class="muted">Inventory → Menu items → Cost per serving</div></div><div class="tools"><select id="profile" aria-label="Saved workspace" style="width:auto;max-width:190px"></select><button class="secondary" id="newProfile">+ Workspace</button><button class="secondary" id="demoProfile">Try demo kitchen</button><button class="secondary" id="export">Export backup</button><button class="secondary" id="import">Import backup</button><input type="file" id="file" accept=".json" class="hidden"></div></header><main><nav><button id="tabInv" class="active">1 · Inventory</button><button id="tabMenu" class="secondary">2 · Menu Items</button><button id="tabImport" class="secondary">3 · Import & Scan</button><button id="tabWatch" class="secondary">4 · Price watch</button><button id="tabReports" class="secondary">5 · Reports</button></nav><section id="invView"><div class="card row between"><div><h1>Inventory</h1><p>Enter bulk prices once. Every recipe updates automatically.</p></div><button id="newInv">+ Add ingredient</button></div><div id="invForm" class="card hidden edit"><h2 id="invFormTitle">Add ingredient</h2><div class="grid"><div><label>Ingredient name</label><input id="iName" placeholder="Turkey breast"></div><div><label>Bulk purchase price ($)</label><input id="iPrice" type="number" min="0" step="any" placeholder="48"></div><div><label>Amount purchased</label><input id="iQty" type="number" min="0" step="any" placeholder="10"></div><div><label>Purchase unit</label><select id="iUnit"></select></div><div><label>Usable yield (%)</label><input id="iYield" type="number" min="1" max="100" value="100"><div class="muted small">Reduce for trimming or waste.</div></div></div><p id="unitPreview"></p><div class="row"><button id="saveInv">Save ingredient</button><button class="secondary" id="closeInv">Cancel</button></div></div><div class="card"><div class="row between"><h2>Ingredients <span class="muted" id="invCount"></span></h2><input id="search" placeholder="Search inventory" style="max-width:230px"></div><div id="invList"></div></div></section><section id="menuView" class="hidden"><div class="card row between"><div><h1>Menu Items</h1><p>Sandwiches, soups, salads, dinners or batch recipes.</p></div><button id="newMenu">+ New recipe</button></div><div id="menuForm" class="card hidden edit"><h2 id="menuFormTitle">New menu item</h2><div class="grid"><div><label>Menu item name</label><input id="mName" placeholder="Turkey cheddar sandwich"></div><div><label>Servings in this batch</label><input id="mServings" type="number" min="0.01" value="1" step="any"></div><div><label>Packaging / extras per batch ($)</label><input id="mExtra" type="number" min="0" value="0" step="any"></div><div><label>Target food cost (%)</label><input id="mTarget" type="number" min="1" max="100" value="30" step="any"></div><div><label>Actual selling price / serving ($)</label><input id="mSell" type="number" min="0" value="0" step="any"></div></div><div class="row between" style="margin:20px 0 8px"><h2 style="margin:0">Recipe ingredients</h2><button class="secondary" id="addLine">+ Add ingredient</button></div><div id="recipeLines"></div><p id="warning" class="error"></p><div class="grid" style="margin:18px 0"><div class="metric"><div class="muted">Batch cost</div><div class="highlight total" id="batchResult">—</div></div><div class="metric"><div class="muted">Cost per serving</div><div class="highlight total" id="servingResult">—</div></div><div class="metric"><div class="muted">Suggested price</div><div class="highlight total" id="priceResult">—</div></div><div class="metric"><div class="muted">Contribution per serving</div><div class="highlight total" id="profitResult">—</div></div><div class="metric"><div class="muted">Actual food cost</div><div class="highlight total" id="foodPct">—</div></div><div class="metric"><div class="muted">Food contribution margin</div><div class="highlight total" id="marginPct">—</div></div></div><p class="muted small">Suggested price is based on food cost only. Contribution excludes labor, rent, taxes, fees and other overhead.</p><div class="row"><button id="saveMenu">Save menu item</button><button class="secondary" id="closeMenu">Cancel</button></div></div><div class="card"><h2>Saved menu items <span class="muted" id="menuCount"></span></h2><div id="menuList"></div></div></section><section id="importView" class="hidden"><div class="card"><h1>Import & Scan</h1><p>Review supplier prices before applying them to inventory. Changes automatically flow into menu-item costs.</p></div><div class="card"><h2>Invoice photo or PDF</h2>
 <p class="muted">Choose up to 5 photos of the same invoice in page order, or one PDF (up to 5 pages and 12 MB). Photos: JPEG, PNG, WebP or HEIC/HEIF if your browser can decode them; up to 24 MB each, 60 MB total. Avoid overlapping photos. Files stay on your device. OCR can be slow on mobile and may make mistakes.</p><p id="demoScanNotice" class="error hidden" role="status">DEMO WORKSPACE — existing ingredients and prices are sample data. Switch to My Kitchen or a new workspace for real supplier prices.</p><details id="demoScanTools" class="hidden"><summary>Demo-only sample tools</summary><p><a href="examples/sample-invoice.pdf" download style="color:#a4ebd5">Download synthetic sample invoice (PDF)</a> · <button class="secondary" id="tryPackSample">Try supplier case sample</button></p></details>
-<label for="invoiceSupplier">Supplier name (optional, for saved item-code matches)</label><input id="invoiceSupplier" maxlength="80" placeholder="Supplier name"><p class="muted small">Supplier codes are exact and scoped to this workspace and supplier. Only remember a code if you verify the match during final review. Approved cost changes log this supplier name locally if provided.</p><div class="row" style="margin:12px 0"><label class="camera-pick" for="invoiceCamera">Take invoice photo<input id="invoiceCamera" type="file" accept="image/*" capture="environment" aria-label="Take invoice photo"></label></div>
+<label for="invoiceSupplier">Supplier name (optional, for saved item-code matches)</label><input id="invoiceSupplier" maxlength="80" placeholder="Supplier name"><p class="muted small">Supplier codes are exact and scoped to this workspace and supplier. Only remember a code if you verify the match during final review. Approved cost changes log this supplier name locally if provided.</p><div class="row" style="margin:12px 0"><label class="camera-pick">Take invoice photo<input id="invoiceCamera" type="file" accept="image/*" capture="environment" aria-label="Take invoice photo"></label></div>
 <button id="startInvoiceCamera" class="secondary" type="button">Open live camera (alternative)</button>
 <div id="invoiceCameraPanel" class="hidden" style="margin:12px 0"><video id="invoiceVideo" autoplay playsinline muted style="width:100%;max-width:560px;border-radius:12px;background:#000"></video><div class="row"><button id="captureInvoiceFrame" disabled type="button">Capture page</button><button id="stopInvoiceCamera" class="secondary" type="button">Close live camera</button></div></div>
 <label for="invoicePhoto">Choose existing invoice photos</label><input id="invoicePhoto" type="file" multiple accept="image/*,.heic,.heif">
@@ -206,7 +206,7 @@ $('printReport').onclick=()=>{
  else $('reportStatus').textContent='System printing is unavailable in this browser. Download CSV instead.'
 };
 // Import review; no automated price modifications without approval.
-let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
+let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,selectionGeneration=0,verifyingSelection=false,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
 function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 // Strict CSV field grammar: quotes only at field boundaries and doubled quotes
 // inside quoted fields. Preserve embedded commas/newlines and leading-zero codes.
@@ -412,9 +412,12 @@ function renderInvoiceDrafts(){
  });
  refreshDraftStatus();
 }
+function setPhotoStatus(message,isError=false){
+ const el=$('photoStatus');el.textContent=message;el.classList.toggle('error',!!isError);
+}
 function renderInvoiceSelection(){
  $('invoiceSelection').textContent=invoiceFiles.length?invoiceFiles.length+' file(s) ready: '+invoiceFiles.map((file,i)=>(i+1)+'. '+file.name).join(' · '):'No invoice selected. No prices have been read.';
- $('extractInvoice').disabled=!!invoiceController||!invoiceFiles.length;
+ $('extractInvoice').disabled=!!invoiceController||verifyingSelection||!invoiceFiles.length;
  const preview=$('invoicePreview'),file=invoiceFiles.at(-1)||null;
  if(file===invoicePreviewFile)return;
  invoicePreviewFile=file;if(invoicePreviewURL){URL.revokeObjectURL(invoicePreviewURL);invoicePreviewURL=null;}
@@ -423,7 +426,15 @@ function renderInvoiceSelection(){
   invoicePreviewURL=URL.createObjectURL(file);preview.src=invoicePreviewURL;preview.classList.remove('hidden');
  }
 }
-$('invoicePreview').onerror=()=>{$('invoicePreview').classList.add('hidden')};
+$('invoicePreview').onerror=()=>{
+ $('invoicePreview').classList.add('hidden');
+ if(invoiceFiles.length&&invoicePreviewFile){
+  invoiceFiles=[];invoicePreviewFile=null;
+  if(invoicePreviewURL){URL.revokeObjectURL(invoicePreviewURL);invoicePreviewURL=null;}
+  renderInvoiceSelection();
+  setPhotoStatus('Could not preview the selected image. Choose a PNG or JPEG photo, or take a screenshot. No prices calculated.',true);
+ }
+};
 function stopInvoiceCamera(){
  invoiceCameraGeneration++;
  if(invoiceCameraStream){invoiceCameraStream.getTracks().forEach(t=>t.stop());invoiceCameraStream=null;}
@@ -433,7 +444,7 @@ function stopInvoiceCamera(){
 $('stopInvoiceCamera').onclick=stopInvoiceCamera;
 $('startInvoiceCamera').onclick=async()=>{
  stopCamera();stopInvoiceCamera();const generation=invoiceCameraGeneration;
- if(!navigator.mediaDevices?.getUserMedia){$('photoStatus').textContent='Live camera is unavailable in this browser. Open the site directly in Safari and try again.';return;}
+ if(!navigator.mediaDevices?.getUserMedia){setPhotoStatus('Live camera is unavailable in this browser. Open the site directly in Safari and try again.',true);return;}
  $('startInvoiceCamera').disabled=true;$('invoiceCameraPanel').classList.remove('hidden');$('photoStatus').textContent='Waiting for camera permission…';
  try{
   const acquired=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
@@ -441,7 +452,7 @@ $('startInvoiceCamera').onclick=async()=>{
   invoiceCameraStream=acquired;const video=$('invoiceVideo');video.srcObject=acquired;
   await video.play();if(generation!==invoiceCameraGeneration)return;
   $('captureInvoiceFrame').disabled=false;$('photoStatus').textContent='Camera ready. Frame one page and tap Capture page.';
- }catch(e){if(generation!==invoiceCameraGeneration)return;stopInvoiceCamera();$('photoStatus').textContent='Could not open live camera: '+(e.name||'camera error')+'. Open the Cost Engine directly in Safari or use Photo Library.';}
+ }catch(e){if(generation!==invoiceCameraGeneration)return;stopInvoiceCamera();setPhotoStatus('Could not open live camera: '+(e.name||'camera error')+'. Open the Cost Engine directly in Safari or use Photo Library.',true);}
 };
 $('captureInvoiceFrame').onclick=()=>{
  const video=$('invoiceVideo'),generation=invoiceCameraGeneration;
@@ -454,8 +465,7 @@ $('captureInvoiceFrame').onclick=()=>{
    canvas.width=canvas.height=1;if(generation!==invoiceCameraGeneration)return;
    $('captureInvoiceFrame').disabled=false;
    if(!blob||!blob.size){$('photoStatus').textContent='Camera did not return an image. Nothing was added.';return;}
-   try{setInvoiceSelection([...invoiceFiles,new File([blob],'invoice-page-'+(invoiceFiles.length+1)+'.jpg',{type:'image/jpeg'})]);}
-   catch(e){$('photoStatus').textContent=e.message+' Previous selection kept.';}
+   setInvoiceSelection([...invoiceFiles,new File([blob],'invoice-page-'+(invoiceFiles.length+1)+'.jpg',{type:'image/jpeg'})]);
   },'image/jpeg',0.92);
  }catch(e){canvas.width=canvas.height=1;$('captureInvoiceFrame').disabled=false;$('photoStatus').textContent=e.message;}
 };
@@ -463,8 +473,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopInvoice
 window.addEventListener('pagehide',stopInvoiceCamera);
 function cancelInvoiceWork(){invoiceGeneration++;if(invoiceController){invoiceController.abort();invoiceController=null;}$('cancelExtraction').disabled=true;renderInvoiceSelection();refreshDraftStatus();}
 function resetPhotoDraft(keepFile=false){
- cancelInvoiceWork();if(!keepFile){stopInvoiceCamera();invoiceFiles=[];$('invoicePhoto').value='';$('invoiceCamera').value='';$('invoicePDF').value='';}renderInvoiceSelection();
- $('extractedText').value='';$('photoStatus').textContent='';invoiceDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();
+ cancelInvoiceWork();if(!keepFile){selectionGeneration++;verifyingSelection=false;stopInvoiceCamera();invoiceFiles=[];$('invoicePhoto').value='';$('invoiceCamera').value='';$('invoicePDF').value='';}renderInvoiceSelection();
+ $('extractedText').value='';setPhotoStatus('',false);invoiceDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();
 }
 function suggestFromText(){
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace these checked draft suggestions with new suggestions?'))return;
@@ -474,30 +484,42 @@ function suggestFromText(){
  $('skippedText').textContent=result.skipped.join('\n');$('skippedInvoice').classList.toggle('hidden',!result.skipped.length);renderInvoiceDrafts();
  if(!result.rows.length)$('photoStatus').textContent='No readable purchase lines found. No prices calculated. Verify the original or enter actual invoice lines manually.';
 }
-function setInvoiceSelection(files){
- InvoiceExtract.validateSelection(files);
- invoiceFiles=files;resetPhotoDraft(true);
- $('photoStatus').textContent='Selected: '+files.map(f=>f.name).join(', ')+'. Ready for local extraction. Tap Extract invoice locally.';
+async function setInvoiceSelection(files){
+ const generation=++selectionGeneration;
+ try{
+  InvoiceExtract.validateSelection(files);
+  verifyingSelection=true;renderInvoiceSelection();
+  setPhotoStatus('Checking selected file…',false);
+  await InvoiceExtract.verifySelection(files);
+  if(generation!==selectionGeneration)return false;
+  verifyingSelection=false;
+  invoiceFiles=files;resetPhotoDraft(true);
+  setPhotoStatus('Selected: '+files.map(f=>f.name).join(', ')+'. Ready for local extraction. Tap Extract invoice locally.',false);
+  return true;
+ }catch(e){
+  if(generation!==selectionGeneration)return false;
+  verifyingSelection=false;renderInvoiceSelection();
+  setPhotoStatus(e.message+(invoiceFiles.length?' Previous selection kept. Clear invoice to start over.':' No prices calculated.'),true);
+  return false;
+ }
 }
-function pickerMessage(){ $('photoStatus').textContent='Waiting for a file. If the picker closes and no file appears, open this site directly in Safari or use the live camera.'; }
-function pickerCancelled(){ $('photoStatus').textContent='No new file received. '+(invoiceFiles.length?'Existing selection kept.':'No prices calculated. Open directly in Safari or use live camera.'); }
-for(const id of ['invoicePhoto','invoicePDF','invoiceCamera']){const picker=$(id);picker.addEventListener('click',pickerMessage);picker.addEventListener('cancel',pickerCancelled);}
 function chooseInvoiceFiles(id){
- const files=Array.from($(id).files||[]);
- if(!files.length){pickerCancelled();return;}
- try{setInvoiceSelection(files);if(id==='invoicePhoto')$('invoicePDF').value='';else $('invoicePhoto').value='';}
- catch(e){resetPhotoDraft();$('photoStatus').textContent=e.message+' No prices calculated.';}
+ const input=$(id),files=Array.from(input.files||[]);
+ input.value='';
+ if(!files.length)return;
+ setInvoiceSelection(files);
 }
 $('invoicePhoto').onchange=()=>chooseInvoiceFiles('invoicePhoto');
 $('invoicePDF').onchange=()=>chooseInvoiceFiles('invoicePDF');
 $('invoiceCamera').onchange=()=>{
  const captured=Array.from($('invoiceCamera').files||[]);
  $('invoiceCamera').value='';
- if(!captured.length){pickerCancelled();return;}
- try{
-  if(captured.length!==1||captured.some(f=>f.type==='application/pdf'||/\.pdf$/i.test(f.name)))throw Error('Take one invoice photo at a time.');
-  setInvoiceSelection([...invoiceFiles,...captured]);
- }catch(e){$('photoStatus').textContent=e.message+(invoiceFiles.length?' Previous selection kept. Clear invoice to start over.':'');}
+ if(!captured.length)return;
+ if(captured.length!==1||captured.some(f=>f.type==='application/pdf'||/\.pdf$/i.test(f.name))){
+  setPhotoStatus('Take one invoice photo at a time.'+(invoiceFiles.length?' Previous selection kept. Clear invoice to start over.':' No prices calculated.'),true);
+  return;
+ }
+ setInvoiceSelection([...invoiceFiles,...captured]);
 };
 $('clearInvoice').onclick=()=>resetPhotoDraft();
 $('cancelExtraction').onclick=()=>{cancelInvoiceWork();$('photoStatus').textContent='Extraction cancelled. No inventory was changed.'};
@@ -511,18 +533,18 @@ $('tryPackSample').onclick=()=>{
 };
 $('addInvoiceDraft').onclick=()=>{if(invoiceDrafts.length>=100)return alert('Limit 100 draft lines per invoice.');invoiceDrafts.push({name:'',qty:'',unit:'lb',price:'',yield:100,source:'',approved:false});renderInvoiceDrafts()};
 $('extractInvoice').onclick=async()=>{
- const files=invoiceFiles.slice();if(!files.length){$('photoStatus').textContent='No file received. No prices calculated.';return;}
+ const files=invoiceFiles.slice();if(!files.length||verifyingSelection){renderInvoiceSelection();setPhotoStatus('Attach a valid invoice photo or PDF first. No prices calculated.',true);return;}
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new extraction?'))return;
  stopInvoiceCamera();resetPhotoDraft(true);const generation=++invoiceGeneration;const controller=new AbortController();invoiceController=controller;
- $('extractInvoice').disabled=true;$('cancelExtraction').disabled=false;$('photoStatus').textContent='Preparing invoice locally…';refreshDraftStatus();
+ $('extractInvoice').disabled=true;$('cancelExtraction').disabled=false;setPhotoStatus('Preparing invoice locally…',false);refreshDraftStatus();
  try{
-  const result=await InvoiceExtract.extract(files,{signal:controller.signal,onProgress:message=>{if(generation===invoiceGeneration)$('photoStatus').textContent=message}});
+  const result=await InvoiceExtract.extract(files,{signal:controller.signal,onProgress:message=>{if(generation===invoiceGeneration)setPhotoStatus(message,false)}});
   if(generation!==invoiceGeneration)return;
   $('extractedText').value=result.text.slice(0,200000);invoiceDrafts=[];suggestFromText();if(result.text.length>200000)draftTruncated=true;
-  if(!invoiceDrafts.length){$('photoStatus').textContent='Scan read '+result.pages+' page(s), but no readable purchase lines were found. No prices calculated. Verify the photo or enter the actual invoice lines.';return;}
-  $('photoStatus').textContent=result.method+' · '+result.pages+' page(s) · '+invoiceDrafts.length+' suggestions. Review every quantity and total before approving.'+(files.length>1?' Check for duplicate lines from overlapping photos.':'');
- }catch(e){if(generation===invoiceGeneration)$('photoStatus').textContent=e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' No prices calculated. You can paste actual invoice text or enter lines manually.'}
- finally{if(generation===invoiceGeneration){invoiceController=null;$('extractInvoice').disabled=false;$('cancelExtraction').disabled=true;refreshDraftStatus()}}
+  if(!invoiceDrafts.length){setPhotoStatus('Scan read '+result.pages+' page(s), but no readable purchase lines were found. No prices calculated. Verify the photo or enter the actual invoice lines.',true);return;}
+  setPhotoStatus(result.method+' · '+result.pages+' page(s) · '+invoiceDrafts.length+' suggestions. Review every quantity and total before approving.'+(files.length>1?' Check for duplicate lines from overlapping photos.':''),false);
+ }catch(e){if(generation===invoiceGeneration)setPhotoStatus(e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' No prices calculated. You can paste actual invoice text or enter lines manually.',e.name!=='AbortError')}
+ finally{if(generation===invoiceGeneration){invoiceController=null;$('cancelExtraction').disabled=true;renderInvoiceSelection();refreshDraftStatus()}}
 };
 $('stageInvoice').onclick=()=>{
  const selected=invoiceDrafts.filter(x=>x.approved);if(invoiceController||$('extractedText').value!==draftText||!selected.length||selected.some(x=>!InvoiceCore.valid(x)||(x.sku&&!InvoiceCore.validSku(x.sku))))return;
