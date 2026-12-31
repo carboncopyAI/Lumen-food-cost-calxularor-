@@ -925,3 +925,23 @@ test('successive photos wait for Submit and discard stale or cancelled results',
  assert.equal(ids.get('extractedText').value,'');
  assert.equal(engine.getInventory().length,0);
 });
+
+test('distributor table uses verified rightmost prices and keeps retail, fees and totals out',()=>{
+ const report=InvoiceCore.suggestions([
+  'UPC Item No. Qty Unit Pack Size Description Unit Retail GP% Unit Price Extended Price',
+  '000000000101 555001 3 EA 1 17.97 SAMPLE APPLES 5.99 40.0 3.50 10.50',
+  '000000000102 555002 2 CS 15 20.00 SAMPLE ROOTS 15 LB 2.33 15.1 10.75 $ 21.50',
+  '000000000103 555003 2 CS 12 19.00 SAMPLE PEARS 2.33 15.1 10.75 21.50',
+  '000000000104 555004 3 EA 1 17.97 SAMPLE BANANAS 5.99 40.0 3.50 10.58',
+  '000000000105 555005 1 CS 1 .00 FUEL CHARGE 12.50 12.50',
+  '4.5 LB SAMPLE CHEESE 3.00 13.50',
+  'TOTALS FOR: 13 DAIRY 180.50','Total Non-Taxable 200.99 250.99',
+  'Final Totals 200.99 250.99 50.00 19.92'
+ ].join('\n'));
+ assert.deepEqual(report.rows.map(r=>[r.name,r.qty,r.unit,r.price,r.approved]),[
+  ['SAMPLE APPLES',3,'each',10.5,false],['SAMPLE ROOTS 15 LB',30,'lb',21.5,false],
+  ['SAMPLE PEARS','','',21.5,false],['SAMPLE CHEESE',4.5,'lb',13.5,false]
+ ]);
+ assert.equal(InvoiceCore.valid(report.rows[2]),false);
+ assert.equal(report.rows[2].printedRate,10.75);
+});

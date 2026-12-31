@@ -964,3 +964,21 @@ test('a failed or unreadable scan offers a retake without showing import tools',
  assert.equal(await p.isVisible('#extractedText'),false);
  assert.equal(await p.locator('#pendingRows .list').count(),0);
 });
+
+test('a case without a clear size shows its price but needs an explicit quantity and unit',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ await setInput(p,'#extractedText','000000000103 555003 2 CS 12 19.00 SAMPLE PEARS 2.33 15.1 10.75 21.50');
+ await suggest(p);
+ const row=p.locator('#invoiceDrafts summary');
+ assert.match(await row.textContent(),/SAMPLE PEARS.*10\.75.*21\.50/);
+ const check=p.locator('#invoiceDrafts input[type=checkbox]');
+ assert.equal(await check.isDisabled(),true);
+ await row.click();
+ assert.equal(await p.inputValue('#invoiceDraft-0-unit'),'');
+ await p.fill('#invoiceDraft-0-qty','24');
+ assert.equal(await check.isDisabled(),true);
+ await p.selectOption('#invoiceDraft-0-unit','each');
+ assert.equal(await check.isDisabled(),false);
+ assert.equal(await check.isChecked(),false);
+ assert.equal(await p.isDisabled('#stageInvoice'),true);
+});

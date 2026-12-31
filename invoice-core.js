@@ -58,6 +58,43 @@
     if(!compatible(found.unit,row.unit))return {id:'',reason:'Match has incompatible units. Verify the invoice.'};
     return {id:found.id,reason:codes.length?'Saved supplier SKU match':'Exact ingredient name match'};
   }
+  // Match a distributor row from both ends. Ignore retail and margin in the middle.
+  // A null row is a table candidate which must not fall through to the one-price parser.
+  function purchaseColumns(line){
+    const clean=line.replace(/[|‘’“”"'!°§]/g,' ').replace(/\s+/g,' ').trim();
+    const codes=/^[^0-9]{0,5}\d{10,14}\s+[=, ]*(\d{4,8})\s+(.+)$/i.exec(clean);
+    const body=codes?codes[2]:clean;
+    const front=/^(\d{1,5}(?:\.\d{1,4})?)\s+(EA|EACH|BA|FA|LB|LBS|KG|CS|CASE)\s+(.+)$/i.exec(body);
+    if(!front)return codes?null:undefined;
+    const qty=Number(front[1]),kind=front[2].toUpperCase();
+    const pair=/^(.+?)\s+\$?\s*(\d+[.,]\d{2,4})\.?\s+\$?\s*(\d+[.,]\d{2})[;:., ]*$/i.exec(front[3]);
+    if(!pair||qty<=0)return null;
+    const rate=Number(pair[2].replace(',','.')),price=Number(pair[3].replace(',','.'));
+    if(!(rate>0&&price>0)||Math.round(qty*rate*100+1e-7)!==Math.round(price*100))return null;
+    let name=pair[1],packCount;
+    if(codes){
+      const middle=/^(\S{1,6})\s+\$?\d*[.,]\d{2}\s+(.+?)\s+\d*[.,]\d{2}\s+\S{1,7}$/.exec(name);
+      if(!middle)return null;
+      packCount=Number(middle[1]);name=middle[2];
+    }
+    if(!/[A-Za-z]{2}/.test(name)||/\b(?:total[s]?|subtotal|tax|charge|discount|allowance|freight|credit|fuel|totes?|shipping|deposit|balance|invoice)\b/i.test(name))return null;
+    const row={name,qty,unit:canonicalUnit(kind),price,yield:100,sku:'',source:line,approved:false,
+      warning:'Check the item and the two prices against the photo.',printedRate:rate};
+    if(kind==='BA'||kind==='FA'){
+      if(!codes)return null;
+      row.unit='';row.warning='Unit unclear. Tap the item to confirm its unit.';
+    }else if(kind==='CS'||kind==='CASE'){
+      const size=/(?:^|\s)(\d+)\s*(CT|LB|LBS|KG)$/i.exec(name);
+      if(size&&Number(size[1])===packCount&&packCount>0){
+        row.qty=qty*packCount;row.unit=size[2].toUpperCase()==='CT'?'each':canonicalUnit(size[2]);
+        row.warning='Check the case size before saving.';
+      }else{
+        row.qty='';row.unit='';
+        row.warning=qty+' case(s). Tap the item to enter total weight or count and unit.';
+      }
+    }
+    return row;
+  }
   function suggestions(text) {
     const rows=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
     let truncated=input.length>200000||lines.length>1500;
@@ -67,6 +104,11 @@
       if(rows.length>=100){truncated=true;break;}
       if(line.length>260){skipped.push(line.slice(0,260)+'…');continue;}
       if(/^(?:invoice|bill to|ship to|subtotal|sub total|merchandise subtotal|merchandise sub total|total|tax|sales tax|shipping|freight|discount|balance|amount due|payment|credit|date|page|qty|quantity|description|item\s+(?:quantity|qty|description)|unit price|thank you)(?:\s|:|$)/i.test(line))continue;
+      const columns=purchaseColumns(line);
+      if(columns!==undefined){
+        if(columns)rows.push(columns);else skipped.push(line);
+        continue;
+      }
       // Only an explicit tagged SKU is extracted; arbitrary leading numbers can be product descriptions.
       const tagged=/^SKU\s+([A-Za-z0-9][A-Za-z0-9._/-]{0,63})\s*\|\s*(.+)$/i.exec(line);
       const body=tagged?tagged[2]:line,sku=tagged?tagged[1]:'';
