@@ -1157,3 +1157,96 @@ test('synthetic sample PDF and CSV are shipped and linked on desktop only',async
  assert.equal(await p.locator('#desktopInvoiceImport a[href="examples/sample-invoice.pdf"]').count(),1);
  assert.equal(await p.locator('#desktopInvoiceImport a[href="examples/supplier-template.csv"]').count(),1);
 });
+
+
+// Lumen review fixes for #16: stale PDF imports, stuck busy state, Windows CSV line endings.
+async function delayPdfAssets(p,ms){
+ let release;const gate=new Promise(r=>release=r);
+ await p.route('**/vendor/pdf/pdf.min.mjs',async route=>{await gate;await route.continue();});
+ return ()=>release();
+}
+const draftNames=async p=>(await p.locator('#invoiceDrafts .list').allTextContents()).map(s=>s.trim());
+
+test('a slow PDF import cannot overwrite a newer photo scan',{timeout:150000},async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ const release=await delayPdfAssets(p);
+ await p.locator('#desktopInvoiceFile').setInputFiles(path.join(__dirname,'..','dist','examples','sample-invoice.pdf'));
+ await p.waitForTimeout(300);
+ // Meanwhile choose a photo and submit it.
+ await p.locator('#invoicePhoto').setInputFiles({name:'receipt.png',mimeType:'image/png',buffer:await sampleImage(p)});
+ await p.click('#extractInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,null,{timeout:120000});
+ assert.match(await p.locator('#extractedText').inputValue(),/pounds/i);
+ release();
+ await p.waitForTimeout(2500);
+ assert.match(await p.locator('#extractedText').inputValue(),/pounds/i,'PDF import overwrote the newer photo scan');
+ assert.doesNotMatch(await p.textContent('#photoStatus'),/Selectable PDF text/);
+ assert.equal(await p.locator('#desktopInvoiceFile').getAttribute('data-busy'),'0');
+});
+
+test('a slow PDF import cannot come back after Start over',{timeout:60000},async t=>{
+ const p=await setup(t);
+ await importDocument(p,'supplier.csv','text/csv',Buffer.from('name,price,quantity,unit\nCarrots,4,5,lb\n'));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
+ const release=await delayPdfAssets(p);
+ await p.locator('#desktopInvoiceFile').setInputFiles(path.join(__dirname,'..','dist','examples','sample-invoice.pdf'));
+ await p.waitForTimeout(300);
+ await p.click('#clearInvoice');
+ release();
+ await p.waitForTimeout(2500);
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),0,'cleared import came back');
+ assert.equal(await p.locator('#desktopInvoiceFile').getAttribute('data-busy'),'0');
+ assert.equal(await p.evaluate(()=>document.querySelector('#desktopInvoiceFile').value),'');
+ // The button still accepts a new import.
+ await p.unroute('**/vendor/pdf/pdf.min.mjs');
+ await importDocument(p,'sample-invoice.pdf','application/pdf',fs.readFileSync(path.join(__dirname,'..','dist','examples','sample-invoice.pdf')));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),2,'import button stopped working after Start over');
+});
+
+test('switching kitchens during a slow PDF import discards it and leaves the import button usable',{timeout:60000},async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ const release=await delayPdfAssets(p);
+ await p.locator('#desktopInvoiceFile').setInputFiles(path.join(__dirname,'..','dist','examples','sample-invoice.pdf'));
+ await p.waitForTimeout(300);
+ p.once('dialog',d=>d.accept('Second kitchen'));
+ await p.click('#newProfile');
+ release();
+ await p.waitForTimeout(2500);
+ await p.click('#tabImport');
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),0,'import from the previous kitchen appeared');
+ assert.equal(await p.locator('#desktopInvoiceFile').getAttribute('data-busy'),'0');
+ await p.unroute('**/vendor/pdf/pdf.min.mjs');
+ await importDocument(p,'supplier.csv','text/csv',Buffer.from('name,price,quantity,unit\nCarrots,4,5,lb\n'));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),1,'import button stopped working after switching kitchens');
+});
+
+test('a failed desktop import always releases the busy state and resets the file input',async t=>{
+ const p=await setup(t);
+ await importDocument(p,'bad.csv','text/csv',Buffer.from('item,cost\nA,1\n'));
+ assert.equal(await p.locator('#desktopInvoiceFile').getAttribute('data-busy'),'0');
+ assert.equal(await p.evaluate(()=>document.querySelector('#desktopInvoiceFile').value),'');
+ await importDocument(p,'supplier.csv','text/csv',Buffer.from('name,price,quantity,unit\nCarrots,4,5,lb\n'));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
+});
+
+test('Windows CRLF and BOM CSV files can be checked and approved',async t=>{
+ const p=await setup(t);
+ const cases=[
+  ['crlf','name,price,quantity,unit,yield,barcode\r\nTurkey breast,58,10,lb,100,\r\nCheddar cheese,42,10,lb,100,0002\r\n'],
+  ['bom-crlf','\uFEFF'+'name,price,quantity,unit\r\nRolls,36,48,each\r\n'],
+  ['quoted-crlf','name,price,quantity,unit\r\n"Turkey\r\nbreast",58,10,lb\r\n'],
+  ['cr-only','name,price,quantity,unit\rButter,5,1,lb\r']
+ ];
+ for(const [label,text] of cases){
+  await importDocument(p,label+'.csv','text/csv',Buffer.from(text,'utf8'));
+  const checks=p.locator('#invoiceDrafts input[type=checkbox]');
+  assert.ok(await checks.count()>0,label);
+  for(const c of await checks.all())await c.check();
+  assert.doesNotMatch(await p.textContent('#draftStatus'),/Extracted text changed/,label);
+  assert.equal(await p.isDisabled('#stageInvoice'),false,label+' blocked approval');
+  await p.click('#stageInvoice');
+ }
+ await p.click('#viewIngredients');
+ const list=await p.textContent('#invList');
+ for(const name of ['Turkey breast','Cheddar cheese','Rolls','Butter'])assert.match(list,new RegExp(name),name);
+});

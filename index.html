@@ -264,7 +264,7 @@ $('printReport').onclick=()=>{
 };
 // Import review; no automated price modifications without approval.
 let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
-function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;desktopImportGeneration++;pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
+function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;supersedeDesktopImport();pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 // Strict CSV field grammar: quotes only at field boundaries and doubled quotes
 // inside quoted fields. Preserve embedded commas/newlines and leading-zero codes.
 function csvRows(text){
@@ -577,6 +577,7 @@ function suggestFromText(){
 function setInvoiceSelection(files){
  InvoiceExtract.validateSelection(files);
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new scan?'))return;
+ supersedeDesktopImport();
  invoiceFiles=files;
  resetPhotoDraft(true);
  $('photoStatus').textContent='Check the photo, then tap Submit.';
@@ -599,7 +600,7 @@ $('invoicePhoto').onchange=()=>{
  try{return setInvoiceSelection([...invoiceFiles,...files]);}
  catch(e){$('photoStatus').textContent=e.message+(invoiceFiles.length?' Previous selection kept. Tap Start over to clear the invoice.':' No prices calculated.');}
 };
-$('clearInvoice').onclick=()=>{desktopImportGeneration++;resetPhotoDraft();$('desktopImportStatus').textContent='';};
+$('clearInvoice').onclick=()=>{supersedeDesktopImport();resetPhotoDraft();$('desktopImportStatus').textContent='';};
 $('cancelExtraction').onclick=()=>{cancelInvoiceWork();$('photoStatus').textContent='Extraction cancelled. No inventory was changed.'};
 $('suggestInvoice').onclick=()=>{if(invoiceController)cancelInvoiceWork();suggestFromText()};$('extractedText').oninput=()=>{if(invoiceController)cancelInvoiceWork();if(!$('extractedText').value.trim()){invoiceDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();}else refreshDraftStatus()};
 $('tryPackSample').onclick=()=>{
@@ -614,7 +615,7 @@ $('extractInvoice').onclick=()=>scanInvoice();
 async function scanInvoice(){
  const files=invoiceFiles.slice();if(!files.length){$('photoStatus').textContent='No file received. No prices calculated.';return;}
  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new extraction?'))return;
- stopInvoiceCamera();resetPhotoDraft(true);const generation=++invoiceGeneration;const controller=new AbortController();invoiceController=controller;
+ supersedeDesktopImport();stopInvoiceCamera();resetPhotoDraft(true);const generation=++invoiceGeneration;const controller=new AbortController();invoiceController=controller;
  $('extractInvoice').textContent='Submit';
  $('extractInvoice').disabled=true;$('cancelExtraction').disabled=false;$('photoStatus').textContent='Preparing invoice locally…';refreshDraftStatus();
  try{
@@ -630,7 +631,14 @@ async function scanInvoice(){
  finally{if(generation===invoiceGeneration){invoiceController=null;$('extractInvoice').disabled=false;$('cancelExtraction').disabled=true;refreshDraftStatus()}}
 };
 // Desktop PDF/CSV import. Lines become the same unchecked invoice rows as a photo scan.
-let desktopImportGeneration=0;
+let desktopImportGeneration=0,desktopBusyTicket=0;
+// One request token for photo scans and desktop imports: any newer scan, selection,
+// Start over or kitchen switch makes an older desktop import stale.
+function releaseDesktopImport(ticket){
+ if(ticket!==undefined&&desktopBusyTicket!==ticket)return;
+ desktopBusyTicket=0;const input=$('desktopInvoiceFile');if(!input)return;if(input.dataset)input.dataset.busy='0';input.value='';
+}
+function supersedeDesktopImport(){desktopImportGeneration++;releaseDesktopImport();}
 function desktopImportError(message){
  let base=String(message||'The file could not be read.').trim().replace(/\s*Nothing was imported\.?$/,'');
  if(!/[.!?]$/.test(base))base+='.';
@@ -653,7 +661,7 @@ $('desktopInvoiceFile').onchange=async()=>{
  input.value='';
  if(!file){$('desktopImportStatus').textContent='No file chosen. Nothing was imported.';return;}
  const ticket=++desktopImportGeneration;
- input.dataset.busy='1';
+ desktopBusyTicket=ticket;input.dataset.busy='1';
  try{
   const kind=InvoiceExtract.validateDocument(file);
   if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked invoice items with this imported file?')){$('desktopImportStatus').textContent='Import cancelled. Previous invoice items kept.';return;}
@@ -663,6 +671,7 @@ $('desktopInvoiceFile').onchange=async()=>{
    if(ticket!==desktopImportGeneration)return;
    try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw Error('This CSV is not UTF-8 text. Save it as CSV UTF-8 and try again.');}
    if(text.includes('\u0000')||text.startsWith('%PDF'))throw Error('This file is named .csv but is not CSV text.');
+   text=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
    rows=csvInvoiceRows(text);
    message=rows.length+' items read from CSV '+file.name+'. Check the amounts against the file.';
   }else{
@@ -691,7 +700,7 @@ $('desktopInvoiceFile').onchange=async()=>{
   desktopImportError(e&&e.message);
   if(!invoiceDrafts.length)$('photoStatus').textContent='';
  }finally{
-  if(ticket===desktopImportGeneration)input.dataset.busy='0';
+  releaseDesktopImport(ticket);
  }
 };
 $('stageInvoice').onclick=()=>{
