@@ -652,6 +652,7 @@ test('recipe edits and additions retain the draft on failure and save only once 
  k.unblock();ids.get('saveMenu').onclick();assert.equal(Number(k.stored().menu[0].sell),10.5);
  assert.equal(k.stored().menu.length,1);
  ids.get('newMenu').onclick();ids.get('mName').value='New recipe';
+ selectRecipeLine(ids,'demo-turkey');
  const beforeAdd=storage.get(key);k.block();ids.get('saveMenu').onclick();k.verifyUnchanged(beforeAdd);
  assert.equal(ids.get('mName').value,'New recipe');assert.equal(ids.get('menuForm').classList.contains('hidden'),false);
  k.unblock();ids.get('saveMenu').onclick();assert.equal(k.stored().menu.filter(m=>m.name==='New recipe').length,1);
@@ -701,13 +702,17 @@ function fillIngredient(t,name){
 function fillRecipe(t,name,ingredientName){
  t.ids.get('newMenu').onclick();
  t.ids.get('mName').value=name; t.ids.get('mServings').value='1'; t.ids.get('mExtra').value='0'; t.ids.get('mTarget').value='30'; t.ids.get('mSell').value='8';
- if(ingredientName){
-  const row=t.ids.get('recipeLines').children[0];
-  const selects=[];
-  (function walk(e){ if(e.onchange && e.options) selects.push(e); e.children.forEach(walk); })(row);
-  const ingredient=t.engine.getInventory().find(i=>i.name===ingredientName);
-  selects[0].value=ingredient.id; selects[0].onchange();
- }
+ const inventory=t.engine.getInventory();
+ selectRecipeLine(t.ids,ingredientName?inventory.find(i=>i.name===ingredientName).id:inventory[0].id);
+}
+function selectRecipeLine(ids,id){
+ const field=index=>ids.get('recipeLines').children[0].children[index].children[1];
+ assert.equal(field(0).value,'');
+ assert.equal(field(1).value,'');
+ assert.equal(ids.get('servingResult').textContent,'—');
+ field(0).value=id;field(0).onchange();
+ assert.equal(ids.get('servingResult').textContent,'—');
+ field(1).value='1';field(1).oninput();
 }
 function saveFirstEdits(t){
  const id=t.engine.getActive(), key='lumen-v3-'+id;
