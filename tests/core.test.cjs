@@ -56,7 +56,7 @@ function setup({storageAvailable=true,initialStorage=null}={}) {
       getInventory(){return db.inventory}, getMenu(){return db.menu}, getThreshold(){return db.watchThreshold}, setPending(value){pending=value},
       getPending(){return pending}, resetImport, validateBackup, getActive(){return active}, getDB(){return db}, setField(id,value){$(id).value=value}};
     })();`), context);
-  return { engine: context.engine, ids, messages, storage, localStorage };
+  return { context, engine: context.engine, ids, messages, storage, localStorage };
 }
 const ingredient = {id:'turkey', name:'Turkey', price:48, qty:10, unit:'lb', yield:80};
 const recipe = {name:'Sandwich', servings:1, extra:0, target:30, sell:6,
@@ -652,6 +652,7 @@ test('recipe edits and additions retain the draft on failure and save only once 
  k.unblock();ids.get('saveMenu').onclick();assert.equal(Number(k.stored().menu[0].sell),10.5);
  assert.equal(k.stored().menu.length,1);
  ids.get('newMenu').onclick();ids.get('mName').value='New recipe';
+ selectRecipeLine(ids,'demo-turkey');
  const beforeAdd=storage.get(key);k.block();ids.get('saveMenu').onclick();k.verifyUnchanged(beforeAdd);
  assert.equal(ids.get('mName').value,'New recipe');assert.equal(ids.get('menuForm').classList.contains('hidden'),false);
  k.unblock();ids.get('saveMenu').onclick();assert.equal(k.stored().menu.filter(m=>m.name==='New recipe').length,1);
@@ -701,13 +702,17 @@ function fillIngredient(t,name){
 function fillRecipe(t,name,ingredientName){
  t.ids.get('newMenu').onclick();
  t.ids.get('mName').value=name; t.ids.get('mServings').value='1'; t.ids.get('mExtra').value='0'; t.ids.get('mTarget').value='30'; t.ids.get('mSell').value='8';
- if(ingredientName){
-  const row=t.ids.get('recipeLines').children[0];
-  const selects=[];
-  (function walk(e){ if(e.onchange && e.options) selects.push(e); e.children.forEach(walk); })(row);
-  const ingredient=t.engine.getInventory().find(i=>i.name===ingredientName);
-  selects[0].value=ingredient.id; selects[0].onchange();
- }
+ const inventory=t.engine.getInventory();
+ selectRecipeLine(t.ids,ingredientName?inventory.find(i=>i.name===ingredientName).id:inventory[0].id);
+}
+function selectRecipeLine(ids,id){
+ const field=index=>ids.get('recipeLines').children[0].children[index].children[1];
+ assert.equal(field(0).value,'');
+ assert.equal(field(1).value,'');
+ assert.equal(ids.get('servingResult').textContent,'—');
+ field(0).value=id;field(0).onchange();
+ assert.equal(ids.get('servingResult').textContent,'—');
+ field(1).value='1';field(1).oninput();
 }
 function saveFirstEdits(t){
  const id=t.engine.getActive(), key='lumen-v3-'+id;
@@ -896,4 +901,34 @@ test('multi-photo extractor opens each file in order, reuses one worker, and doe
  calls.length=0;second.bad=true;
  await assert.rejects(extract([first,second]),/Photo 2 of 2: This browser cannot open this HEIC\/HEIF photo/);
  assert.equal(calls.at(-1),'terminate');
+});
+
+test('primary camera and PDF scan automatically and discard stale or cancelled results',async()=>{
+ const {context,ids,engine}=setup();
+ const scans=[];
+ Object.assign(context,{AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
+  InvoiceExtract:{validateSelection(){},extract(files,{signal}){
+   return new Promise(resolve=>scans.push({files,signal,resolve}));
+  }}});
+ const camera=ids.get('invoiceCamera'),pdf=ids.get('invoicePDF');
+ camera.files=[];camera.onchange();assert.equal(scans.length,0);
+ camera.files=[{name:'photo.jpg',type:'image/jpeg'}];
+ const first=camera.onchange();
+ assert.equal(scans[0].files[0].name,'photo.jpg');
+ pdf.files=[{name:'invoice.pdf',type:'application/pdf'}];
+ const second=pdf.onchange();
+ assert.equal(scans[0].signal.aborted,true);
+ assert.equal(scans[1].files.length,1);
+ assert.equal(scans[1].files[0].name,'invoice.pdf');
+ const result={method:'test',pages:1,text:'Cheese 10 lb 42.00'};
+ scans[1].resolve(result);await second;
+ scans[0].resolve({...result,text:'Turkey 10 lb 48.00'});await first;
+ assert.equal(ids.get('extractedText').value,result.text);
+ assert.equal(ids.get('invoiceDrafts').children.length,1);
+ assert.equal(ids.get('stageInvoice').disabled,true);
+ const third=pdf.onchange();ids.get('clearInvoice').onclick();
+ assert.equal(scans[2].signal.aborted,true);
+ scans[2].resolve(result);await third;
+ assert.equal(ids.get('extractedText').value,'');
+ assert.equal(engine.getInventory().length,0);
 });

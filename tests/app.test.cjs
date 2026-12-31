@@ -39,6 +39,9 @@ async function setup(t) {
   await page.goto(url);
   return page;
 }
+async function moreOptions(p){
+ if(!await p.locator('#moreImport').evaluate(el=>el.open))await p.click('#moreImport > summary');
+}
 async function ingredient(page, name='Turkey', price='48', quantity='10', yieldPct='80') {
   await page.click('#newInv');
   await page.fill('#iName', name);
@@ -57,7 +60,7 @@ test('ingredient yield, recipe pricing, margin and persistence', async t => {
   await ingredient(p);
   await p.click('#tabMenu');
   await p.click('#newMenu');
-  await p.fill('#mName','Demo sandwich');
+  await p.fill('#mName','Demo sandwich');await p.locator('#recipeLines select').first().selectOption({label:'Turkey'});
   await p.locator('#recipeLines input').fill('4');
   await p.locator('#recipeLines select').nth(1).selectOption('oz');
   await p.fill('#mSell','6');
@@ -98,7 +101,7 @@ test('CSV name/barcode conflicts require manual resolution and blank yields reta
  await ingredient(p,'Turkey');
  await ingredient(p,'Cheese','42','10','90');
  await p.click('#tabImport');
- await p.fill('#barcodeInput','0002');
+ await moreOptions(p);await p.fill('#barcodeInput','0002');
  await p.locator('#barcodeIngredient').selectOption({label:'Cheese'});
  await p.click('#linkBarcode');
  await loadCsv(p,'name,price,quantity,unit,barcode\nTurkey,60,10,lb,0002');
@@ -134,7 +137,7 @@ test('barcode and media selection are local and clearly marked', async t => {
   const p = await setup(t);
   await ingredient(p);
   await p.click('#tabImport');
-  await p.fill('#barcodeInput','123456789012');
+  await moreOptions(p);await p.fill('#barcodeInput','123456789012');
   await p.locator('#barcodeIngredient').selectOption({label:'Turkey'});
   await p.click('#linkBarcode');
   await p.click('#lookupBarcode');
@@ -174,8 +177,7 @@ function scannedPdf(jpeg){
 }
 async function extractInvoice(p,name,mime,buffer){
  await p.click('#tabImport');
- await p.locator('#invoicePhoto').setInputFiles({name,mimeType:mime,buffer});
- await p.click('#extractInvoice');
+ await p.locator(mime==='application/pdf'?'#invoicePDF':'#invoiceCamera').setInputFiles({name,mimeType:mime,buffer});
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
  const status=await p.textContent('#photoStatus');
  assert.doesNotMatch(status,/could not finish|cancelled/i,status);
@@ -222,8 +224,8 @@ test('scanned PDF pages fall back to local OCR', {timeout:150000}, async t=>{
 });
 test('pasted/manual invoice draft cannot cross workspaces or change inventory', async t=>{
  const p=await setup(t);await p.click('#tabImport');
- await p.fill('#extractedText','Turkey breast 10 lb 48.00');
- await p.click('#suggestInvoice');
+ await moreOptions(p);await p.fill('#extractedText','Turkey breast 10 lb 48.00');
+ await moreOptions(p);await p.click('#suggestInvoice');
  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),1);
  await p.locator('#invoiceDrafts input[type=checkbox]').check();
  p.once('dialog',d=>d.accept('Other kitchen'));
@@ -236,7 +238,7 @@ test('pasted/manual invoice draft cannot cross workspaces or change inventory', 
 test('supplier case sample converts quantities and updates a recipe while preserving saved yield and identity',async t=>{
  const p=await setup(t);
  await p.click('#demoProfile');
- await p.click('#tabImport');await p.locator('#demoScanTools summary').click();await p.click('#tryPackSample');
+ await p.click('#tabImport');await moreOptions(p);await p.locator('#demoScanTools summary').click();await p.click('#tryPackSample');
  assert.equal(await p.locator('#invoiceDraft-0-qty').inputValue(),'20');
  assert.equal(await p.locator('#invoiceDraft-1-qty').inputValue(),'48');
  assert.equal(await p.isDisabled('#stageInvoice'),true);
@@ -253,9 +255,9 @@ test('supplier case sample converts quantities and updates a recipe while preser
  await p.click('#tabMenu');
  assert.match(await p.textContent('#menuList'),/Turkey cheddar sandwich.*\$3\.09/s);
  await p.reload();await p.click('#tabImport');
- await p.fill('#invoiceSupplier','Demo Foods');
- await p.fill('#extractedText','SKU TRK-10 | Deli sliced turkey 2 cases 2 x 5 lb 120.00');
- await p.click('#suggestInvoice');await p.locator('#invoiceDrafts input[type=checkbox]').check();
+ await moreOptions(p);await p.fill('#invoiceSupplier','Demo Foods');
+ await moreOptions(p);await p.fill('#extractedText','SKU TRK-10 | Deli sliced turkey 2 cases 2 x 5 lb 120.00');
+ await moreOptions(p);await p.click('#suggestInvoice');await p.locator('#invoiceDrafts input[type=checkbox]').check();
  await p.click('#stageInvoice');
  assert.match(await p.textContent('#pendingRows'),/Saved supplier SKU match/);
  assert.match(await p.textContent('#pendingRows'),/updates Turkey breast/);
@@ -264,15 +266,15 @@ test('supplier case sample converts quantities and updates a recipe while preser
 });
 test('ambiguous or incompatible matches require explicit resolution; drafts remain isolated',async t=>{
  const p=await setup(t);await ingredient(p,'Turkey breast');
- await p.click('#tabImport');await p.fill('#extractedText','Turkey breast 2 cases 24 each 36.00');
- await p.click('#suggestInvoice');await p.locator('#invoiceDrafts input[type=checkbox]').check();await p.click('#stageInvoice');
+ await p.click('#tabImport');await moreOptions(p);await p.fill('#extractedText','Turkey breast 2 cases 24 each 36.00');
+ await moreOptions(p);await p.click('#suggestInvoice');await p.locator('#invoiceDrafts input[type=checkbox]').check();await p.click('#stageInvoice');
  assert.match(await p.textContent('#pendingRows'),/incompatible units/);
  assert.equal(await p.locator('#pendingMatch-0').inputValue(),'__choose__');
  assert.equal(await p.locator('#pendingMatch-0 option').count(),2);
  const dialog=p.waitForEvent('dialog');
  await Promise.all([p.click('#applyUpdates'),dialog.then(async d=>{assert.match(d.message(),/Choose an inventory match/);await d.accept()})]);
  await p.click('#tabInv');assert.match(await p.textContent('#invList'),/\$48\.00 for 10 lb/);
- await p.click('#tabImport');await p.fill('#invoiceSupplier','Demo Foods');
+ await p.click('#tabImport');await moreOptions(p);await p.fill('#invoiceSupplier','Demo Foods');
  p.once('dialog',d=>d.accept('Different kitchen'));await p.click('#newProfile');await p.click('#tabImport');
  assert.equal(await p.locator('#invoiceSupplier').inputValue(),'');
  assert.equal(await p.locator('#pendingRows .list').count(),0);
@@ -280,7 +282,7 @@ test('ambiguous or incompatible matches require explicit resolution; drafts rema
 
 test('price watch tracks approved cost changes, recipe impact, thresholds and persistence',async t=>{
  const p=await setup(t);await ingredient(p);
- await p.click('#tabMenu');await p.click('#newMenu');await p.fill('#mName','Demo sandwich');await p.locator('#recipeLines input').fill('4');
+ await p.click('#tabMenu');await p.click('#newMenu');await p.fill('#mName','Demo sandwich');await p.locator('#recipeLines select').first().selectOption({label:'Turkey'});await p.locator('#recipeLines input').fill('4');
  await p.locator('#recipeLines select').nth(1).selectOption('oz');await p.fill('#mSell','6');await p.fill('#mTarget','30');await p.click('#saveMenu');
  await p.click('#tabImport');await loadCsv(p,'name,price,quantity,unit,yield\nTurkey,72,10,lb,80\n');
  await p.click('#tabWatch');assert.match(await p.textContent('#watchSummary'),/No latest recorded cost increases/);
@@ -305,7 +307,7 @@ test('demo price watch shows synthetic history and invoice updates only after ap
  await p.click('#demoProfile');await p.click('#tabWatch');
  assert.match(await p.textContent('#watchAlerts'),/Turkey breast.*\+20\.0%/s);
  assert.match(await p.textContent('#historyRows'),/Synthetic demo data/);
- await p.click('#tabImport');await p.fill('#invoiceSupplier','Demo Produce');await p.fill('#extractedText','Turkey breast 10 lb 60.00');await p.click('#suggestInvoice');
+ await p.click('#tabImport');await moreOptions(p);await p.fill('#invoiceSupplier','Demo Produce');await moreOptions(p);await p.fill('#extractedText','Turkey breast 10 lb 60.00');await moreOptions(p);await p.click('#suggestInvoice');
  await p.locator('#invoiceDrafts input[type=checkbox]').check();await p.click('#stageInvoice');
  await p.click('#tabWatch');assert.match(await p.textContent('#watchAlerts'),/\+20\.0%/);assert.doesNotMatch(await p.textContent('#historyRows'),/Demo Produce/);
  await p.click('#tabImport');const accept=d=>d.accept();p.on('dialog',accept);await p.click('#applyUpdates');p.off('dialog',accept);
@@ -340,7 +342,7 @@ test('report downloads are filtered, correctly calculated, and isolated to saved
  assert.doesNotMatch(data,/Cheddar cheese|Sub rolls/);
  await p.selectOption('#reportType','menu');assert.match(await p.textContent('#reportRows'),/Turkey cheddar sandwich/);
  assert.match(await p.textContent('#reportRows'),/Food cost \/ serving\$3\.03/);
- await p.click('#tabImport');await p.fill('#extractedText','Turkey breast 10 lb 80.00');await p.click('#suggestInvoice');
+ await p.click('#tabImport');await moreOptions(p);await p.fill('#extractedText','Turkey breast 10 lb 80.00');await moreOptions(p);await p.click('#suggestInvoice');
  await p.locator('#invoiceDrafts input[type=checkbox]').check();await p.click('#stageInvoice');
  await p.click('#tabReports');assert.match(await p.textContent('#reportRows'),/Food cost \/ serving\$3\.03/);
  await p.click('#tabImport');const accept=d=>d.accept();p.on('dialog',accept);await p.click('#applyUpdates');p.off('dialog',accept);
@@ -415,13 +417,13 @@ for(const format of ['photo','scanned PDF']){
 }
 test('edited OCR text requires refreshed suggestions and subtotal discrepancies are visibly flagged',async t=>{
  const p=await setup(t);await p.click('#tabImport');
- await p.fill('#extractedText','Turkey breast 10 lb 60.00\nSUBTOTAL 70.00');await p.click('#suggestInvoice');
+ await moreOptions(p);await p.fill('#extractedText','Turkey breast 10 lb 60.00\nSUBTOTAL 70.00');await moreOptions(p);await p.click('#suggestInvoice');
  assert.match(await p.textContent('#invoiceBreakdown'),/differs.*\$10\.00 \(below\)/);
  await p.locator('#invoiceDrafts input[type=checkbox]').check();
- await p.fill('#extractedText','Turkey breast 10 lb 70.00\nSUBTOTAL 70.00');
+ await moreOptions(p);await p.fill('#extractedText','Turkey breast 10 lb 70.00\nSUBTOTAL 70.00');
  assert.equal(await p.isDisabled('#stageInvoice'),true);
  assert.match(await p.textContent('#draftStatus'),/Extracted text changed/);
- p.once('dialog',d=>d.accept());await p.click('#suggestInvoice');
+ p.once('dialog',d=>d.accept());await moreOptions(p);await p.click('#suggestInvoice');
  assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$70\.00 matches/);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
 });
@@ -433,8 +435,8 @@ test('invoice price update still applies when legacy inventory already shares a 
   {id:'b',name:'Ham',price:50,qty:10,unit:'lb',yield:80,barcode:'555'}],menu:[]})));
  await p.reload();
  await p.click('#tabImport');
- await p.fill('#extractedText','Turkey 10 lb 60.00');
- await p.click('#suggestInvoice');
+ await moreOptions(p);await p.fill('#extractedText','Turkey 10 lb 60.00');
+ await moreOptions(p);await p.click('#suggestInvoice');
  await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
  await p.click('#stageInvoice');
  const dialogs=[];const accept=d=>{dialogs.push(d.message());return d.accept()};
@@ -496,11 +498,11 @@ test('legacy backup with duplicate barcodes restores into a new workspace with a
  assert.equal(restored.data.menu[0].lines[0].ingredient,'ham');
  assert.equal(await p.evaluate(id=>localStorage.getItem('lumen-v3-'+id),original),originalBytes);
  await p.click('#tabImport');
- await p.fill('#barcodeInput','555');await p.click('#lookupBarcode');
+ await moreOptions(p);await p.fill('#barcodeInput','555');await p.click('#lookupBarcode');
  assert.match(await p.textContent('#scanMessage'),/shared by 2 ingredients/);
  assert.doesNotMatch(await p.textContent('#scanMessage'),/Found/);
  assert.equal(await p.locator('#barcodeIngredient').inputValue(),'');
- await p.fill('#barcodeInput','002');await p.click('#lookupBarcode');
+ await moreOptions(p);await p.fill('#barcodeInput','002');await p.click('#lookupBarcode');
  assert.match(await p.textContent('#scanMessage'),/Found Cheese/);
  p.off('dialog',accept);
 });
@@ -536,8 +538,8 @@ test('combined recovery: restored duplicate barcodes block new assignments, allo
  assert.ok(dialogs.some(m=>/Barcode already belongs/.test(m)),dialogs.join(' | '));
  assert.deepEqual(await restoredInventory(),[['turkey','Turkey',48,'555'],['ham','Ham',50,'555'],['cheese','Cheese',42,'002']]);
  // A verified update that keeps the unchanged shared barcode applies and recalculates the linked recipe.
- await p.fill('#extractedText','Turkey 10 lb 60.00');
- await p.click('#suggestInvoice');
+ await moreOptions(p);await p.fill('#extractedText','Turkey 10 lb 60.00');
+ await moreOptions(p);await p.click('#suggestInvoice');
  await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
  dialogs.length=0;
  await p.click('#stageInvoice');
@@ -725,7 +727,7 @@ test('preview-only barcode and threshold failures stay explicit and keep the typ
  p.on('dialog',d=>{dialogs.push(d.message());return d.accept();});
  await p.click('#demoProfile');
  await p.click('#tabImport');
- await p.fill('#barcodeInput','00123');
+ await moreOptions(p);await p.fill('#barcodeInput','00123');
  await p.selectOption('#barcodeIngredient','demo-roll');
  await p.click('#linkBarcode');
  assert.ok(dialogs.some(m=>/Could not save changes.*No changes were applied/.test(m)),dialogs.join(' | '));
@@ -812,7 +814,6 @@ test('dedicated camera chooser captures multiple invoice pages in order and keep
  await capture(['Cheddar cheese 10 pounds 42.00','SUBTOTAL 90.00']);
  assert.match(await p.textContent('#invoiceSelection'),/2 file\(s\) ready: 1\. image\.jpg · 2\. image\.jpg/);
  assert.equal(await camera.inputValue(),'');
- await p.click('#extractInvoice');
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
  assert.match(await p.textContent('#photoStatus'),/2 page\(s\) · 2 suggestions/);
  assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$90\.00 matches/);
@@ -827,7 +828,10 @@ test('camera selection validates batches, retains valid photos on rejected captu
  const camera=p.locator('#invoiceCamera'),gallery=p.locator('#invoicePhoto');
  const jpeg={name:'captured.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')};
  await gallery.setInputFiles({name:'existing.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')});
- for(let i=0;i<4;i++)await camera.setInputFiles(jpeg);
+ for(let i=0;i<4;i++){
+  await camera.setInputFiles(jpeg);
+  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
+ }
  assert.match(await p.textContent('#invoiceSelection'),/5 file\(s\) ready/);
  await camera.setInputFiles(jpeg);
  assert.match(await p.textContent('#photoStatus'),/up to 5 photos.*Previous selection kept/);
@@ -853,15 +857,15 @@ test('blank or cancelled invoice selection never generates example prices; clear
  assert.equal(await p.locator('#invoicePDF').getAttribute('accept'),'.pdf,application/pdf');
  await p.locator('#invoicePhoto').dispatchEvent('cancel');
  assert.match(await p.textContent('#photoStatus'),/No new file received.*No prices calculated/);
- await p.click('#suggestInvoice');
+ await moreOptions(p);await p.click('#suggestInvoice');
  assert.match(await p.textContent('#photoStatus'),/No invoice text was received.*No prices calculated/);
  assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
  assert.equal(await p.locator('#invoiceBreakdown').isVisible(),false);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
- await p.fill('#extractedText','Actual item 10 lb 63.25');await p.click('#suggestInvoice');
+ await moreOptions(p);await p.fill('#extractedText','Actual item 10 lb 63.25');await moreOptions(p);await p.click('#suggestInvoice');
  assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
  await p.locator('#invoiceDrafts input[type=checkbox]').check();
- await p.fill('#extractedText',' ');
+ await moreOptions(p);await p.fill('#extractedText',' ');
  assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
  assert.equal(await p.locator('#invoiceBreakdown').isVisible(),false);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
@@ -881,7 +885,7 @@ test('live camera fallback captures a local JPEG without a file picker and relea
   Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>stream});
   window.__testInvoicePaint=setInterval(()=>{ctx.fillStyle='black';ctx.fillRect(0,0,2,2)},100);
  });
- await p.click('#startInvoiceCamera');
+ await moreOptions(p);await p.click('#startInvoiceCamera');
  await p.waitForFunction(()=>!document.querySelector('#captureInvoiceFrame').disabled&&document.querySelector('#invoiceVideo').videoWidth>0);
  await p.click('#captureInvoiceFrame');
  await p.waitForFunction(()=>document.querySelector('#invoiceSelection').textContent.includes('invoice-page-1.jpg'));
@@ -899,7 +903,7 @@ test('live camera fallback captures a local JPEG without a file picker and relea
 test('a failed re-extraction never leaves old draft pricing or permits staging',async t=>{
  const p=await setup(t);await p.click('#tabImport');
  await p.locator('#invoicePhoto').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
- await p.fill('#extractedText','Real item 10 lb 63.25');await p.click('#suggestInvoice');
+ await moreOptions(p);await p.fill('#extractedText','Real item 10 lb 63.25');await moreOptions(p);await p.click('#suggestInvoice');
  assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
  await p.click('#extractInvoice');
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
@@ -908,4 +912,48 @@ test('a failed re-extraction never leaves old draft pricing or permits staging',
  assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
  assert.equal(await p.locator('#invoiceBreakdown').isVisible(),false);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
+});
+
+test('new recipe lines require an explicit ingredient and amount',async t=>{
+ const p=await setup(t);await ingredient(p);await p.click('#tabMenu');await p.click('#newMenu');
+ for(const n of [0,1]){
+  if(n)await p.click('#addLine');
+  const row=p.locator('#recipeLines .recipeRow').nth(n);
+  assert.equal(await row.locator('select').first().inputValue(),'');
+  assert.equal(await row.locator('input').inputValue(),'');
+  await row.locator('select').first().selectOption({label:'Turkey'});
+  assert.equal(await p.textContent('#servingResult'),'—');
+  await row.locator('input').fill('4');
+  assert.notEqual(await p.textContent('#servingResult'),'—');
+ }
+});
+test('pasting photos after a cancelled picker queues pages without creating prices',async t=>{
+ const p=await setup(t);await p.click('#tabImport');
+ await p.locator('#invoicePhoto').dispatchEvent('cancel');
+ const paste=photo=>p.locator('#pasteInvoice').evaluate((el,photo)=>{
+  const data=new DataTransfer();
+  if(photo){
+   const png=atob(document.createElement('canvas').toDataURL().split(',')[1]);
+   data.items.add(new File([Uint8Array.from(png,c=>c.charCodeAt(0))],'image.png',{type:'image/png'}));
+  }else data.setData('text/plain','Turkey 10 lb 48.00');
+  el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
+ },photo);
+ await paste(false);assert.equal(await p.isDisabled('#extractInvoice'),true);
+ await paste(true);await paste(true);
+ assert.match(await p.textContent('#invoiceSelection'),/^2 file/);
+ await p.locator('#invoicePreview').evaluate(img=>img.decode());
+ assert.equal(await p.isDisabled('#extractInvoice'),false);
+ assert.equal(await p.inputValue('#extractedText'),'');
+ assert.equal(await p.locator('#pendingRows .list').count(),0);
+ await p.click('#clearInvoice');assert.equal(await p.isDisabled('#extractInvoice'),true);
+});
+
+test('phone import starts with camera and PDF and hides secondary tools',async t=>{
+ const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.click('#tabImport');
+ assert.equal(await p.locator('#importView input[type=file]:visible').count(),2);
+ for(const id of ['invoicePhoto','invoiceCSV','extractedText','pendingCard','reviewSection','clearInvoice','extractInvoice','cancelExtraction']){
+  assert.equal(await p.locator('#'+id).isVisible(),false,id);
+ }
+ await moreOptions(p);
+ for(const id of ['invoicePhoto','invoiceCSV','extractedText'])assert.equal(await p.locator('#'+id).isVisible(),true);
 });
