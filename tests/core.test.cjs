@@ -56,7 +56,7 @@ function setup({storageAvailable=true,initialStorage=null}={}) {
       getInventory(){return db.inventory}, getMenu(){return db.menu}, getThreshold(){return db.watchThreshold}, setPending(value){pending=value},
       getPending(){return pending}, resetImport, validateBackup, getActive(){return active}, getDB(){return db}, setField(id,value){$(id).value=value}};
     })();`), context);
-  return { engine: context.engine, ids, messages, storage, localStorage };
+  return { context, engine: context.engine, ids, messages, storage, localStorage };
 }
 const ingredient = {id:'turkey', name:'Turkey', price:48, qty:10, unit:'lb', yield:80};
 const recipe = {name:'Sandwich', servings:1, extra:0, target:30, sell:6,
@@ -901,4 +901,34 @@ test('multi-photo extractor opens each file in order, reuses one worker, and doe
  calls.length=0;second.bad=true;
  await assert.rejects(extract([first,second]),/Photo 2 of 2: This browser cannot open this HEIC\/HEIF photo/);
  assert.equal(calls.at(-1),'terminate');
+});
+
+test('primary camera and PDF scan automatically and discard stale or cancelled results',async()=>{
+ const {context,ids,engine}=setup();
+ const scans=[];
+ Object.assign(context,{AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
+  InvoiceExtract:{validateSelection(){},extract(files,{signal}){
+   return new Promise(resolve=>scans.push({files,signal,resolve}));
+  }}});
+ const camera=ids.get('invoiceCamera'),pdf=ids.get('invoicePDF');
+ camera.files=[];camera.onchange();assert.equal(scans.length,0);
+ camera.files=[{name:'photo.jpg',type:'image/jpeg'}];
+ const first=camera.onchange();
+ assert.equal(scans[0].files[0].name,'photo.jpg');
+ pdf.files=[{name:'invoice.pdf',type:'application/pdf'}];
+ const second=pdf.onchange();
+ assert.equal(scans[0].signal.aborted,true);
+ assert.equal(scans[1].files.length,1);
+ assert.equal(scans[1].files[0].name,'invoice.pdf');
+ const result={method:'test',pages:1,text:'Cheese 10 lb 42.00'};
+ scans[1].resolve(result);await second;
+ scans[0].resolve({...result,text:'Turkey 10 lb 48.00'});await first;
+ assert.equal(ids.get('extractedText').value,result.text);
+ assert.equal(ids.get('invoiceDrafts').children.length,1);
+ assert.equal(ids.get('stageInvoice').disabled,true);
+ const third=pdf.onchange();ids.get('clearInvoice').onclick();
+ assert.equal(scans[2].signal.aborted,true);
+ scans[2].resolve(result);await third;
+ assert.equal(ids.get('extractedText').value,'');
+ assert.equal(engine.getInventory().length,0);
 });
