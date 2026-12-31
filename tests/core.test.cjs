@@ -235,13 +235,6 @@ test('invoice draft validation requires explicit valid ingredient values', () =>
  for(const change of [{qty:0},{price:''},{price:null},{price:-1},{unit:'constructor'},{yield:101},{name:' '}])
    assert.equal(InvoiceCore.valid({...good,...change}),false);
 });
-test('positioned PDF text runs are assembled into visual rows', () => {
- const item=(str,x,y,width)=>({str,transform:[1,0,0,1,x,y],width});
- assert.equal(InvoiceCore.pdfLines([
-   item('48.00',340,650,50),item('Turkey breast',30,650,100),item('INVOICE',30,710,100),item('10 lb',230,649.5,45)
- ]),'INVOICE\nTurkey breast 10 lb 48.00');
-});
-
 test('OCR lookalike unit correction is explicitly warned and remains unchecked', () => {
  const result=InvoiceCore.suggestions('Turkey breast 10 1b 48.00');
  assert.equal(result.rows[0].unit,'lb');
@@ -872,12 +865,11 @@ test('invoice file validation accepts multiple iPhone photos and bounded image b
  const first={name:'IMG_1001.HEIC',type:'image/heic',size:8*MB},second={name:'IMG_1002.HEIF',type:'',size:18*MB};
  assert.equal(check([first,second]).length,2);
  assert.equal(check({name:'page.jpg',type:'image/jpeg',size:24*MB}).length,1);
- assert.equal(check({name:'invoice.pdf',type:'application/pdf',size:12*MB}).length,1);
- assert.throws(()=>check([first,{name:'invoice.pdf',type:'application/pdf',size:MB}]),/one PDF by itself/);
+ assert.throws(()=>check({name:'invoice.pdf',type:'application/pdf',size:MB}),/Choose JPEG/);
+ assert.throws(()=>check([first,{name:'invoice.pdf',type:'application/pdf',size:MB}]),/Choose JPEG/);
  assert.throws(()=>check(Array(6).fill(first)),/up to 5 photos/);
  assert.throws(()=>check([{...first,size:24*MB+1}]),/under 24 MB/);
  assert.throws(()=>check([{...second,size:21*MB},{...second,size:21*MB},{...second,size:21*MB}]),/60 MB/);
- assert.throws(()=>check({name:'invoice.pdf',type:'application/pdf',size:12*MB+1}),/under 12 MB/);
  assert.throws(()=>check({name:'wrong.txt',type:'text/plain',size:25}),/Choose JPEG/);
  assert.throws(()=>check({...first,size:0}),/empty file/);
 });
@@ -903,30 +895,30 @@ test('multi-photo extractor opens each file in order, reuses one worker, and doe
  assert.equal(calls.at(-1),'terminate');
 });
 
-test('primary camera and PDF scan automatically and discard stale or cancelled results',async()=>{
+test('successive photos scan automatically and discard stale or cancelled results',async()=>{
  const {context,ids,engine}=setup();
  const scans=[];
  Object.assign(context,{AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
   InvoiceExtract:{validateSelection(){},extract(files,{signal}){
    return new Promise(resolve=>scans.push({files,signal,resolve}));
   }}});
- const camera=ids.get('invoiceCamera'),pdf=ids.get('invoicePDF');
+ const camera=ids.get('invoicePhoto');
  camera.files=[];camera.onchange();assert.equal(scans.length,0);
  camera.files=[{name:'photo.jpg',type:'image/jpeg'}];
  const first=camera.onchange();
  assert.equal(scans[0].files[0].name,'photo.jpg');
- pdf.files=[{name:'invoice.pdf',type:'application/pdf'}];
- const second=pdf.onchange();
+ camera.files=[{name:'second.jpg',type:'image/jpeg'}];
+ const second=camera.onchange();
  assert.equal(scans[0].signal.aborted,true);
- assert.equal(scans[1].files.length,1);
- assert.equal(scans[1].files[0].name,'invoice.pdf');
+ assert.equal(scans[1].files.length,2);
+ assert.equal(scans[1].files[1].name,'second.jpg');
  const result={method:'test',pages:1,text:'Cheese 10 lb 42.00'};
  scans[1].resolve(result);await second;
  scans[0].resolve({...result,text:'Turkey 10 lb 48.00'});await first;
  assert.equal(ids.get('extractedText').value,result.text);
  assert.equal(ids.get('invoiceDrafts').children.length,1);
  assert.equal(ids.get('stageInvoice').disabled,true);
- const third=pdf.onchange();ids.get('clearInvoice').onclick();
+ const third=camera.onchange();ids.get('clearInvoice').onclick();
  assert.equal(scans[2].signal.aborted,true);
  scans[2].resolve(result);await third;
  assert.equal(ids.get('extractedText').value,'');

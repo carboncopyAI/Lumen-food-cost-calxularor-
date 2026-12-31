@@ -1,19 +1,17 @@
 'use strict';
 (function () {
-  const MiB=1024*1024, maxPdfBytes=12*MiB, maxPhotoBytes=24*MiB, maxBatchBytes=60*MiB, maxPages=5, maxSide=2200;
+  const MiB=1024*1024, maxPhotoBytes=24*MiB, maxBatchBytes=60*MiB, maxPages=5, maxSide=2200;
   const isPdf=file=>file.type==='application/pdf'||/\.pdf$/i.test(file.name);
   const isPhoto=file=>/\.(?:png|jpe?g|webp|heic|heif)$/i.test(file.name)||/^image\/(?:png|jpeg|webp|heic|heif)(?:-sequence)?$/i.test(file.type);
   const isHeif=file=>/\.hei[cf]$/i.test(file.name)||/^image\/hei[cf](?:-sequence)?$/i.test(file.type);
   function validateSelection(input) {
     const files=Array.isArray(input)?input:input?[input]:[];
-    if(!files.length)throw new Error('Choose invoice photos or a PDF first.');
+    if(!files.length)throw new Error('Choose invoice photos first.');
     if(files.length>maxPages)throw new Error('Choose up to 5 photos at a time.');
-    const pdfs=files.filter(isPdf);
-    if(pdfs.length&&(files.length!==1))throw new Error('Choose one PDF by itself, or up to 5 photos of the same invoice.');
     for(const file of files){
       if(!file.size)throw new Error('An empty file was selected. Choose it again.');
-      if(!isPdf(file)&&!isPhoto(file))throw new Error('Choose JPEG, PNG, WebP or HEIC/HEIF photos, or a PDF.');
-      if(file.size>(isPdf(file)?maxPdfBytes:maxPhotoBytes))throw new Error(isPdf(file)?'Choose a PDF under 12 MB.':'Choose each photo under 24 MB. Try a cropped screenshot or smaller image.');
+      if(isPdf(file)||!isPhoto(file))throw new Error('Choose JPEG, PNG, WebP or HEIC/HEIF photos.');
+      if(file.size>maxPhotoBytes)throw new Error('Choose each photo under 24 MB. Try a cropped screenshot or smaller image.');
     }
     if(files.reduce((total,file)=>total+file.size,0)>maxBatchBytes)throw new Error('Choose photos totaling 60 MB or less.');
     return files;
@@ -57,10 +55,10 @@
     }finally{URL.revokeObjectURL(objectURL);}
   }
   async function extract(input,{signal,onProgress=()=>{}}={}) {
-    const files=validateSelection(input),file=files[0],pdf=isPdf(file);
+    const files=validateSelection(input);
     let photoLabel='';
-    let worker=null,pdfDocument=null,loadingTask=null,renderTask=null;
-    const abort=()=>{try{renderTask?.cancel();}catch{};if(worker)worker.terminate().catch(()=>{});if(loadingTask)loadingTask.destroy().catch(()=>{});};
+    let worker=null;
+    const abort=()=>{if(worker)worker.terminate().catch(()=>{});};
     signal?.addEventListener('abort',abort,{once:true});
     async function recognize(canvas) {
       check(signal);
@@ -83,7 +81,6 @@
     }
     try{
       check(signal);
-      if(!pdf){
         const pages=[];
         for(let i=0;i<files.length;i++){
           check(signal);
@@ -95,40 +92,9 @@
           finally{if(canvas)canvas.width=canvas.height=1;}
         }
         return {text:pages.join('\n\n'),pages:pages.length,method:'English image OCR'};
-      }
-      onProgress('Opening PDF on this device…');
-      const pdfjs=await import(asset('pdf/pdf.min.mjs'));
-      check(signal);
-      pdfjs.GlobalWorkerOptions.workerSrc=asset('pdf/pdf.worker.min.mjs');
-      const bytes=new Uint8Array(await file.arrayBuffer());check(signal);
-      loadingTask=pdfjs.getDocument({data:bytes,isEvalSupported:false,enableXfa:false,
-        cMapUrl:asset('pdf/cmaps/'),cMapPacked:true,standardFontDataUrl:asset('pdf/standard_fonts/'),wasmUrl:asset('pdf/wasm/')});
-      pdfDocument=await loadingTask.promise;check(signal);
-      if(pdfDocument.numPages>maxPages)throw new Error('This preview supports up to 5 pages per PDF. Split longer invoices into smaller files.');
-      let usedOCR=false,usedText=false;const pages=[];
-      for(let i=1;i<=pdfDocument.numPages;i++){
-        check(signal);onProgress('Reading PDF page '+i+' of '+pdfDocument.numPages+'…');
-        const page=await pdfDocument.getPage(i);
-        try{
-          let content=await page.getTextContent();
-          let text=window.InvoiceCore.pdfLines(content.items);
-          // OCR scanned pages with little or no selectable text. For mixed pages,
-          // selectable text is preserved and the user may separately upload a page image.
-          if(text.replace(/\s/g,'').length<35){
-            usedOCR=true;
-            const base=page.getViewport({scale:1}),scale=Math.min(2.5,maxSide/Math.max(base.width,base.height));
-            const viewport=page.getViewport({scale}),{canvas,ctx}=scaledCanvas(viewport.width,viewport.height);
-            try{renderTask=page.render({canvas,canvasContext:ctx,viewport});await renderTask.promise;renderTask=null;check(signal);text=await recognize(canvas);}
-            finally{canvas.width=canvas.height=1;}
-          }else usedText=true;
-          pages.push(text);
-        }finally{page.cleanup();}
-      }
-      return {text:pages.join('\n\n'),pages:pages.length,method:usedOCR?(usedText?'PDF text + English OCR':'English scanned-PDF OCR'):'Selectable PDF text'};
     }finally{
       signal?.removeEventListener('abort',abort);
       if(worker)try{await worker.terminate();}catch{}
-      if(loadingTask)try{await loadingTask.destroy();}catch{}
     }
   }
   window.InvoiceExtract={extract,validateSelection};

@@ -143,7 +143,7 @@ test('barcode and media selection are local and clearly marked', async t => {
   await p.click('#lookupBarcode');
   assert.match(await p.textContent('#scanMessage'),/Found Turkey/);
   await p.locator('#invoicePhoto').setInputFiles({name:'sample.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
-  assert.match(await p.textContent('#photoStatus'),/Ready for local extraction/);
+  assert.match(await p.textContent('#photoStatus'),/Choose JPEG/);
   assert.equal(await p.locator('#pendingRows .list').count(),0);
 });
 
@@ -158,7 +158,6 @@ test('the synthetic demo is isolated from an existing workspace', async t => {
   assert.doesNotMatch(await p.textContent('#invList'),/Sub rolls/);
 });
 
-const {makePdf,pdfStream}=require('../scripts/invoice-fixtures.cjs');
 async function sampleImage(p, format='png', increased=false){
  return Buffer.from(await p.evaluate(({format,increased})=>{
   const canvas=document.createElement('canvas');canvas.width=1300;canvas.height=440;
@@ -167,27 +166,19 @@ async function sampleImage(p, format='png', increased=false){
   return canvas.toDataURL('image/'+format,0.96).split(',')[1];
  },{format,increased}),'base64');
 }
-function scannedPdf(jpeg){
- return makePdf([
-  '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>',
-  pdfStream(jpeg,'/Type /XObject /Subtype /Image /Width 1300 /Height 440 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode'),
-  pdfStream('q 550 0 0 186.15 30 550 cm /Im1 Do Q')
- ]);
-}
 async function extractInvoice(p,name,mime,buffer){
  await p.click('#tabImport');
- await p.locator(mime==='application/pdf'?'#invoicePDF':'#invoiceCamera').setInputFiles({name,mimeType:mime,buffer});
+ await p.locator('#invoicePhoto').setInputFiles({name,mimeType:mime,buffer});
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
  const status=await p.textContent('#photoStatus');
  assert.doesNotMatch(status,/could not finish|cancelled/i,status);
 }
-test('text PDF is read locally and unchecked until reviewed and approved', {timeout:150000}, async t=>{
+test('photo stays unchecked until reviewed and approved', {timeout:150000}, async t=>{
  const p=await setup(t);
- await extractInvoice(p,'invoice.pdf','application/pdf',fs.readFileSync(path.join(__dirname,'..','dist','examples','sample-invoice.pdf')));
- assert.match(await p.textContent('#photoStatus'),/Selectable PDF text/);
+ await extractInvoice(p,'invoice.png','image/png',await sampleImage(p));
+ assert.match(await p.textContent('#photoStatus'),/English image OCR/);
  assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$90\.00 matches/);
- assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast 10 lb 48.00/);
+ assert.match(await p.locator('#extractedText').inputValue(),/Turkey breast\s+10\s+pounds\s+48\.00/i);
  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
  assert.equal(await p.locator('#pendingRows .list').count(),0);
@@ -206,16 +197,6 @@ test('English OCR reads a synthetic photo without external network requests', {t
  const p=await setup(t);const image=await sampleImage(p);
  await extractInvoice(p,'invoice.png','image/png',image);
  assert.match(await p.textContent('#photoStatus'),/English image OCR/);
- const raw=await p.locator('#extractedText').inputValue();
- assert.match(raw,/Turkey breast\s+10\s+pounds\s+48\.00/i);
- assert.match(raw,/Cheddar cheese\s+10\s+pounds\s+42\.00/i);
- assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2,raw);
- assert.equal(await p.isDisabled('#stageInvoice'),true);
-});
-test('scanned PDF pages fall back to local OCR', {timeout:150000}, async t=>{
- const p=await setup(t);const image=await sampleImage(p,'jpeg');
- await extractInvoice(p,'scan.pdf','application/pdf',scannedPdf(image));
- assert.match(await p.textContent('#photoStatus'),/scanned-PDF OCR/);
  const raw=await p.locator('#extractedText').inputValue();
  assert.match(raw,/Turkey breast\s+10\s+pounds\s+48\.00/i);
  assert.match(raw,/Cheddar cheese\s+10\s+pounds\s+42\.00/i);
@@ -373,7 +354,7 @@ test('mobile-width reports stay within viewport and export all rows even when pr
  const accept=d=>d.accept();p.on('dialog',accept);
  await p.locator('#file').setInputFiles({name:'synthetic.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(db))});
  await p.waitForFunction(()=>document.querySelector('#invCount').textContent.includes('201'));p.off('dialog',accept);
- await p.click('#tabReports');
+ await p.click('#mobileMenu');await p.click('#tabReports');
  assert.equal(await p.locator('#reportRows .report-record').count(),200);
  assert.equal(await p.isDisabled('#printReport'),true);assert.equal(await p.isDisabled('#downloadReport'),false);
  assert.match(await p.textContent('#reportStatus'),/first 200 of 201/);
@@ -383,12 +364,12 @@ test('mobile-width reports stay within viewport and export all rows even when pr
  await p.fill('#reportSearch','Ingredient 200');assert.equal(await p.locator('#reportRows .report-record').count(),1);assert.equal(await p.isDisabled('#printReport'),false);
 });
 
-for(const format of ['photo','scanned PDF']){
+for(const format of ['png','jpeg']){
  test('locked approval chain: '+format+' OCR → subtotal → inventory → recipe margin → report', {timeout:150000}, async t=>{
   const p=await setup(t);await p.click('#demoProfile');
-  const picture=await sampleImage(p,format==='photo'?'png':'jpeg',true);
-  await extractInvoice(p,format==='photo'?'invoice.png':'invoice.pdf',format==='photo'?'image/png':'application/pdf',format==='photo'?picture:scannedPdf(picture));
-  assert.match(await p.textContent('#photoStatus'),format==='photo'?/English image OCR/:/scanned-PDF OCR/);
+  const picture=await sampleImage(p,format,true);
+  await extractInvoice(p,'invoice.'+format,'image/'+format,picture);
+  assert.match(await p.textContent('#photoStatus'),/English image OCR/);
   assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),2);
   assert.match(await p.textContent('#invoiceBreakdown'),/Detected subtotal \$112\.00 matches/);
   for(const ck of await p.locator('#invoiceDrafts input[type=checkbox]').all())await ck.check();
@@ -760,8 +741,6 @@ test('select two invoice photos at once, OCR sequentially and review combined li
  const before=await p.evaluate(()=>localStorage.getItem('lumen-v3-'+localStorage.getItem('lumen-v3-active')));
  assert.equal(await p.locator('#invoicePhoto').getAttribute('multiple'),'');
  await p.locator('#invoicePhoto').setInputFiles([{name:'page-1.jpg',mimeType:'image/jpeg',buffer:first},{name:'page-2.png',mimeType:'image/png',buffer:second}]);
- assert.match(await p.textContent('#photoStatus'),/page-1\.jpg, page-2\.png.*Ready for local extraction/);
- await p.click('#extractInvoice');
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
  const raw=await p.locator('#extractedText').inputValue();
  assert.match(await p.textContent('#photoStatus'),/English image OCR · 2 page\(s\) · 2 suggestions/);
@@ -776,11 +755,9 @@ test('invalid mixed selection and unreadable HEIC give useful local fallback wit
  const p=await setup(t);await p.click('#tabImport');
  const photo=p.locator('#invoicePhoto');
  await photo.setInputFiles([{name:'invoice.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')},{name:'iphone.heic',mimeType:'image/heic',buffer:Buffer.from('not an image')}]);
- assert.match(await p.textContent('#photoStatus'),/one PDF by itself/);
+ assert.match(await p.textContent('#photoStatus'),/Choose JPEG/);
  assert.equal(await p.isDisabled('#extractInvoice'),true);
  await photo.setInputFiles({name:'iphone.heic',mimeType:'image/heic',buffer:Buffer.from('invalid heic')});
- assert.match(await p.textContent('#photoStatus'),/Ready for local extraction/);
- await p.click('#extractInvoice');
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
  assert.match(await p.textContent('#photoStatus'),/cannot open this HEIC\/HEIF.*screenshot/);
  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),0);
@@ -790,12 +767,10 @@ test('invalid mixed selection and unreadable HEIC give useful local fallback wit
  assert.equal(await p.isDisabled('#extractInvoice'),true);
 });
 
-test('dedicated camera chooser captures multiple invoice pages in order and keeps inventory unchanged',{timeout:150000},async t=>{
+test('fallback photo chooser captures multiple invoice pages in order and keeps inventory unchanged',{timeout:150000},async t=>{
  const p=await setup(t);await p.click('#demoProfile');await p.click('#tabImport');
- const camera=p.locator('#invoiceCamera');
- assert.equal(await camera.getAttribute('accept'),'image/*');
- assert.equal(await camera.getAttribute('capture'),'environment');
- assert.equal(await camera.getAttribute('multiple'),null);
+ const camera=p.locator('#invoicePhoto');
+ await p.evaluate(()=>Object.defineProperty(navigator,'mediaDevices',{value:undefined,configurable:true}));
  async function capture(lines){
   const jpeg=Buffer.from(await p.evaluate(lines=>{
    const canvas=document.createElement('canvas');canvas.width=1300;canvas.height=400;
@@ -803,8 +778,8 @@ test('dedicated camera chooser captures multiple invoice pages in order and keep
    lines.forEach((line,i)=>c.fillText(line,45,85+i*90));
    return canvas.toDataURL('image/jpeg',0.96).split(',')[1];
   },lines),'base64');
-  const [chooser]=await Promise.all([p.waitForEvent('filechooser'),camera.click()]);
-  assert.equal(chooser.isMultiple(),false);
+  const [chooser]=await Promise.all([p.waitForEvent('filechooser'),p.click('#startInvoiceCamera')]);
+  assert.equal(chooser.isMultiple(),true);
   // Simulate iOS using the same default filename on repeated captures.
   await chooser.setFiles({name:'image.jpg',mimeType:'image/jpeg',buffer:jpeg});
  }
@@ -825,7 +800,7 @@ test('dedicated camera chooser captures multiple invoice pages in order and keep
 });
 test('camera selection validates batches, retains valid photos on rejected capture and clears across workspaces',async t=>{
  const p=await setup(t);await p.click('#tabImport');
- const camera=p.locator('#invoiceCamera'),gallery=p.locator('#invoicePhoto');
+ const camera=p.locator('#invoicePhoto'),gallery=p.locator('#invoicePhoto');
  const jpeg={name:'captured.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')};
  await gallery.setInputFiles({name:'existing.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')});
  for(let i=0;i<4;i++){
@@ -836,10 +811,8 @@ test('camera selection validates batches, retains valid photos on rejected captu
  await camera.setInputFiles(jpeg);
  assert.match(await p.textContent('#photoStatus'),/up to 5 photos.*Previous selection kept/);
  assert.match(await p.textContent('#invoiceSelection'),/5 file\(s\) ready/);
- await gallery.setInputFiles({name:'invoice.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4')});
- assert.match(await p.textContent('#invoiceSelection'),/1 file\(s\) ready: 1\. invoice.pdf/);
- await camera.setInputFiles(jpeg);
- assert.match(await p.textContent('#photoStatus'),/one PDF by itself.*Previous selection kept/);
+ await gallery.setInputFiles({name:'bad.txt',mimeType:'text/plain',buffer:Buffer.from('x')});
+ assert.match(await p.textContent('#invoiceSelection'),/5 file/);
  assert.equal(await p.isDisabled('#extractInvoice'),false);
  p.once('dialog',d=>d.accept('Other kitchen'));
  await p.click('#newProfile');await p.click('#tabImport');
@@ -854,7 +827,7 @@ test('blank or cancelled invoice selection never generates example prices; clear
  assert.equal(await p.locator('#demoScanTools').isVisible(),false);
  assert.equal(await p.isDisabled('#extractInvoice'),true);
  assert.equal(await p.locator('#invoicePhoto').getAttribute('accept'),'image/*,.heic,.heif');
- assert.equal(await p.locator('#invoicePDF').getAttribute('accept'),'.pdf,application/pdf');
+ assert.equal(await p.locator('#invoicePDF').count(),0);
  await p.locator('#invoicePhoto').dispatchEvent('cancel');
  assert.match(await p.textContent('#photoStatus'),/No new file received.*No prices calculated/);
  await moreOptions(p);await p.click('#suggestInvoice');
@@ -873,7 +846,7 @@ test('blank or cancelled invoice selection never generates example prices; clear
  await p.fill('#iQty','10');
  assert.equal(await p.textContent('#unitPreview'),'');
 });
-test('live camera fallback captures a local JPEG without a file picker and releases camera on clear',async t=>{
+test('one live camera capture starts OCR and releases the stream',{timeout:150000},async t=>{
  const p=await setup(t);await p.click('#tabImport');
  // Emulate a browser media stream with a synthetic document, not a real camera or network.
  await p.evaluate(()=>{
@@ -885,14 +858,14 @@ test('live camera fallback captures a local JPEG without a file picker and relea
   Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>stream});
   window.__testInvoicePaint=setInterval(()=>{ctx.fillStyle='black';ctx.fillRect(0,0,2,2)},100);
  });
- await moreOptions(p);await p.click('#startInvoiceCamera');
+ await p.click('#startInvoiceCamera');
  await p.waitForFunction(()=>!document.querySelector('#captureInvoiceFrame').disabled&&document.querySelector('#invoiceVideo').videoWidth>0);
  await p.click('#captureInvoiceFrame');
  await p.waitForFunction(()=>document.querySelector('#invoiceSelection').textContent.includes('invoice-page-1.jpg'));
- assert.equal(await p.isDisabled('#extractInvoice'),false);
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,null,{timeout:120000});
+ assert.match(await p.textContent('#photoStatus'),/English image OCR/);
+ assert.equal(await p.locator('#invoiceDrafts input:checked').count(),0);
  await p.waitForFunction(()=>document.querySelector('#invoicePreview').naturalWidth>0);
- await p.click('#captureInvoiceFrame');
- await p.waitForFunction(()=>document.querySelector('#invoiceSelection').textContent.includes('invoice-page-2.jpg'));
  await p.click('#clearInvoice');
  assert.equal(await p.locator('#invoiceCameraPanel').isVisible(),false);
  assert.equal(await p.locator('#invoicePreview').isVisible(),false);
@@ -903,7 +876,7 @@ test('live camera fallback captures a local JPEG without a file picker and relea
 test('a failed re-extraction never leaves old draft pricing or permits staging',async t=>{
  const p=await setup(t);await p.click('#tabImport');
  await p.locator('#invoicePhoto').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
- await moreOptions(p);await p.fill('#extractedText','Real item 10 lb 63.25');await moreOptions(p);await p.click('#suggestInvoice');
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);await moreOptions(p);await p.fill('#extractedText','Real item 10 lb 63.25');await moreOptions(p);await p.click('#suggestInvoice');
  assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
  await p.click('#extractInvoice');
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
@@ -927,43 +900,24 @@ test('new recipe lines require an explicit ingredient and amount',async t=>{
   assert.notEqual(await p.textContent('#servingResult'),'—');
  }
 });
-test('pasting photos after a cancelled picker queues pages without creating prices',async t=>{
- const p=await setup(t);await p.click('#tabImport');
- await p.locator('#invoicePhoto').dispatchEvent('cancel');
- const paste=photo=>p.locator('#pasteInvoice').evaluate((el,photo)=>{
-  const data=new DataTransfer();
-  if(photo){
-   const png=atob(document.createElement('canvas').toDataURL().split(',')[1]);
-   data.items.add(new File([Uint8Array.from(png,c=>c.charCodeAt(0))],'image.png',{type:'image/png'}));
-  }else data.setData('text/plain','Turkey 10 lb 48.00');
-  el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
- },photo);
- await paste(false);assert.equal(await p.isDisabled('#extractInvoice'),true);
- await paste(true);await paste(true);
- assert.match(await p.textContent('#invoiceSelection'),/^2 file/);
- await p.locator('#invoicePreview').evaluate(img=>img.decode());
- assert.equal(await p.isDisabled('#extractInvoice'),false);
- assert.equal(await p.inputValue('#extractedText'),'');
- assert.equal(await p.locator('#pendingRows .list').count(),0);
- await p.click('#clearInvoice');assert.equal(await p.isDisabled('#extractInvoice'),true);
-});
-
-test('phone import starts with camera and PDF and hides secondary tools',async t=>{
- const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.click('#tabImport');
- assert.equal(await p.locator('#importView input[type=file]:visible').count(),2);
+test('phone import starts with one scan bar and hides secondary tools',async t=>{
+ const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.reload();
+ assert.equal(await p.locator('#importView button:visible').count(),1);
+ assert.equal(await p.isVisible('#startInvoiceCamera'),true);
+ assert.equal(await p.isVisible('#tabInv'),false);
+ assert.equal(await p.isVisible('#newProfile'),false);
  for(const id of ['invoicePhoto','invoiceCSV','extractedText','pendingCard','reviewSection','clearInvoice','extractInvoice','cancelExtraction']){
   assert.equal(await p.locator('#'+id).isVisible(),false,id);
  }
  await moreOptions(p);
- for(const id of ['invoicePhoto','invoiceCSV','extractedText'])assert.equal(await p.locator('#'+id).isVisible(),true);
+ for(const id of ['invoiceCSV','extractedText'])assert.equal(await p.locator('#'+id).isVisible(),true);
 });
 
 test('a failed or unreadable scan opens More options so manual invoice entry is reachable',async t=>{
  const p=await setup(t);
  await p.setViewportSize({width:390,height:844});
- await p.click('#tabImport');
+ await p.reload();
  await p.locator('#invoicePhoto').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
- await p.click('#extractInvoice');
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:60000});
  assert.match(await p.textContent('#photoStatus'),/No prices calculated/);
  assert.equal(await p.locator('#moreImport').evaluate(el=>el.open),true);
@@ -977,7 +931,7 @@ test('a failed or unreadable scan opens More options so manual invoice entry is 
   const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,400,200);
   return c.toDataURL('image/jpeg').split(',')[1];
  }),'base64');
- await p.locator('#invoiceCamera').setInputFiles({name:'blank.jpg',mimeType:'image/jpeg',buffer:blank});
+ await p.locator('#invoicePhoto').setInputFiles({name:'blank.jpg',mimeType:'image/jpeg',buffer:blank});
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:120000});
  assert.match(await p.textContent('#photoStatus'),/no readable purchase lines.*No prices calculated/);
  assert.equal(await p.locator('#moreImport').evaluate(el=>el.open),true);
