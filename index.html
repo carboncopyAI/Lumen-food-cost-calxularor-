@@ -8,7 +8,8 @@
 .photoActions .fileAction.secondary{background:#2a404a;color:#e6f4f2}
 .photoActions .fileAction input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;margin:0;border:0}
 .photoActions .fileAction:focus-within{outline:2px solid #d4fff1;outline-offset:3px}
-#importView:not(.noLiveCamera) #nativeCameraPick,#importView.noLiveCamera #startInvoiceCamera{display:none}
+#importView.noLiveCamera #startInvoiceCamera{display:none}
+#startInvoiceCamera{grid-column:1/-1;min-height:36px;font-size:14px;background:#2a404a;color:#e6f4f2}
 #invoiceCameraPanel.hidden~.photoActions #captureInvoiceFrame,#invoiceCameraPanel.hidden~#stopInvoiceCamera{display:none}
 #stopInvoiceCamera{margin-top:8px}
 @media(max-width:370px){.photoActions svg{display:none}}
@@ -49,7 +50,7 @@
 <p id="demoScanNotice" class="error hidden" role="status">DEMO WORKSPACE — existing ingredients and prices are sample data. Switch to My Kitchen or a new workspace for real supplier prices.</p>
 <div id="invoiceCameraPanel" class="hidden" style="margin:12px 0"><video id="invoiceVideo" autoplay playsinline muted style="width:100%;max-width:560px;border-radius:12px;background:#000"></video></div>
 <div class="photoActions">
-<button id="startInvoiceCamera" type="button"><svg width="24" height="24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4v15H3z"/><circle cx="12" cy="13" r="4"/></svg><span id="scanLabel">Take photo</span></button>
+<button id="startInvoiceCamera" type="button"><svg width="24" height="24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4v15H3z"/><circle cx="12" cy="13" r="4"/></svg><span id="scanLabel">Open live camera</span></button>
 <label id="nativeCameraPick" class="fileAction"><svg width="24" height="24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4v15H3z"/><circle cx="12" cy="13" r="4"/></svg><span id="nativeScanLabel">Take photo</span><input id="invoiceCamera" type="file" accept="image/*" capture="environment" aria-label="Take invoice photo"></label>
 <button id="captureInvoiceFrame" disabled type="button">Capture image</button>
 <label id="uploadPhoto" class="fileAction secondary"><svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/></svg>Upload photo<input id="invoicePhoto" type="file" accept="image/*,.heic,.heif" multiple aria-label="Upload invoice photos"></label>
@@ -516,7 +517,7 @@ function setPhotoStatus(message,isError=false){
 }
 function renderInvoiceSelection(){
  const label=invoiceFiles.length?'Add page':'Take photo';
- $('scanLabel').textContent=label;if($('nativeScanLabel'))$('nativeScanLabel').textContent=label;
+ $('scanLabel').textContent='Open live camera';if($('nativeScanLabel'))$('nativeScanLabel').textContent=label;
  $('invoiceSelection').classList.toggle('selected',!!invoiceFiles.length);
  $('invoiceSelection').textContent=invoiceFiles.length?invoiceFiles.length+' file(s) ready: '+invoiceFiles.map((file,i)=>(i+1)+'. '+file.name).join(' · '):'No invoice selected. No prices have been read.';
  $('extractInvoice').disabled=!!invoiceController||verifyingSelection||!invoiceFiles.length;
@@ -593,11 +594,11 @@ function suggestFromText(){
  if(!result.rows.length)$('photoStatus').textContent='No readable purchase lines found. No prices calculated. Retake the photo.';
 }
 async function setInvoiceSelection(files){
+ if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new scan?'))return false;
  if(invoiceController)cancelInvoiceWork();
  const generation=++selectionGeneration;
  try{
   InvoiceExtract.validateSelection(files);
-  if(invoiceDrafts.some(x=>x.approved)&&!confirm('Replace checked suggestions with a new scan?'))return false;
   supersedeDesktopImport();
   verifyingSelection=true;renderInvoiceSelection();
   setPhotoStatus('Checking selected photo…',false);
