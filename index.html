@@ -559,9 +559,9 @@ async function scanInvoice(){
   const result=await InvoiceExtract.extract(files,{signal:controller.signal,onProgress:message=>{if(generation===invoiceGeneration)$('photoStatus').textContent=message}});
   if(generation!==invoiceGeneration)return;
   $('extractedText').value=result.text.slice(0,200000);invoiceDrafts=[];suggestFromText();if(result.text.length>200000)draftTruncated=true;
-  if(!invoiceDrafts.length){$('photoStatus').textContent='Scan read '+result.pages+' page(s), but no readable purchase lines were found. No prices calculated. Verify the photo or enter the actual invoice lines.';return;}
+  if(!invoiceDrafts.length){$('moreImport').open=true;$('photoStatus').textContent='Scan read '+result.pages+' page(s), but no readable purchase lines were found. No prices calculated. Verify the photo or enter the actual invoice lines in More options.';return;}
   $('photoStatus').textContent=result.method+' · '+result.pages+' page(s) · '+invoiceDrafts.length+' suggestions. Review every quantity and total before approving.'+(files.length>1?' Check for duplicate lines from overlapping photos.':'');
- }catch(e){if(generation===invoiceGeneration)$('photoStatus').textContent=e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' No prices calculated. You can paste actual invoice text or enter lines manually.'}
+ }catch(e){if(generation===invoiceGeneration){if(e.name!=='AbortError')$('moreImport').open=true;$('photoStatus').textContent=e.name==='AbortError'?'Extraction cancelled.':'Extraction could not finish: '+e.message+' No prices calculated. Open More options to paste actual invoice text or enter lines manually.';}}
  finally{if(generation===invoiceGeneration){invoiceController=null;$('extractInvoice').disabled=false;$('cancelExtraction').disabled=true;refreshDraftStatus()}}
 };
 $('stageInvoice').onclick=()=>{

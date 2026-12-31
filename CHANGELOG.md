@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — invoice scan recovery
+
+- After a failed scan or a scan with no readable purchase lines, open More options so pasted text and manual invoice lines stay reachable.
+
 ## Unreleased — iPhone and multi-photo invoice selection
 
 - Select up to five photos of one invoice or a single PDF; process photos sequentially with a shared local OCR worker.
