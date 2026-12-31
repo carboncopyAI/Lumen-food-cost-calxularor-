@@ -897,3 +897,78 @@ test('multi-photo extractor opens each file in order, reuses one worker, and doe
  await assert.rejects(extract([first,second]),/Photo 2 of 2: This browser cannot open this HEIC\/HEIF photo/);
  assert.equal(calls.at(-1),'terminate');
 });
+
+test('invoice selection validation rejects missing, null, non-object and invalid-size inputs cleanly',()=>{
+ const context=vm.createContext({window:{},document:{},URL});
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const check=context.window.InvoiceExtract.validateSelection;
+ assert.throws(()=>check(null),/Choose invoice photos or a PDF first/);
+ assert.throws(()=>check([]),/Choose invoice photos or a PDF first/);
+ assert.throws(()=>check([null]),/invalid file/i);
+ assert.throws(()=>check([{}]),/invalid file/i);
+ assert.throws(()=>check([{name:'a.jpg',type:'image/jpeg',size:NaN}]),/empty file/i);
+ assert.throws(()=>check([{name:'a.jpg',type:'image/jpeg',size:-5}]),/empty file/i);
+});
+
+test('processing boundary verifySelection and extract reject corrupt images and fake PDFs before OCR or PDF.js',async()=>{
+ const context=vm.createContext({
+  URL,DOMException,
+  window:{},
+  document:{baseURI:'https://example.test/',createElement:()=>({width:0,height:0,getContext:()=>({fillRect(){},drawImage(){}})})},
+  createImageBitmap:async f=>{if(f.bad)throw Error('decode failed');return {width:200,height:100,close(){}};},
+  Image:class{set src(v){this.onerror();}}
+ });
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const {verifySelection,extract}=context.window.InvoiceExtract;
+ assert.equal(typeof verifySelection,'function');
+ const goodImg=new Blob(['ok'],{type:'image/jpeg'});Object.assign(goodImg,{name:'ok.jpg'});
+ const badImg=new Blob(['bad'],{type:'image/png'});Object.assign(badImg,{name:'bad.png',bad:true});
+ const badHeic=new Blob(['bad'],{type:'image/heic'});Object.assign(badHeic,{name:'bad.heic',bad:true});
+ const goodPdf=new Blob(['%PDF-1.4\n1 0 obj\n<<>>\nendobj'],{type:'application/pdf'});Object.assign(goodPdf,{name:'good.pdf'});
+ const fakePdf=new Blob(['not a pdf at all'],{type:'application/pdf'});Object.assign(fakePdf,{name:'fake.pdf'});
+
+ assert.equal((await verifySelection([goodImg])).length,1);
+ assert.equal((await verifySelection([goodPdf])).length,1);
+ await assert.rejects(verifySelection([badImg]),/Unsupported or unreadable image/);
+ await assert.rejects(verifySelection([badHeic]),/HEIC\/HEIF/);
+ await assert.rejects(verifySelection([fakePdf]),/Unsupported or unreadable PDF/);
+ await assert.rejects(extract([]),/Choose invoice photos or a PDF first/);
+ await assert.rejects(extract([fakePdf]),/Unsupported or unreadable PDF/);
+});
+
+test('adversarial processing boundary: direct calls with null, [], fake File, zero-byte, oversized, renamed .jpg and truncated JPEG all reject cleanly',async()=>{
+ const context=vm.createContext({
+  URL,DOMException,
+  window:{},
+  document:{baseURI:'https://example.test/',createElement:()=>({width:0,height:0,getContext:()=>({fillRect(){},drawImage(){}})})},
+  createImageBitmap:async f=>{
+   const bytes=new Uint8Array(await f.arrayBuffer());
+   if(bytes.length>=2&&bytes[0]===0xff&&bytes[1]===0xd8)return {width:100,height:100,close(){}};
+   throw Error('not an image');
+  },
+  Image:class{set src(v){this.onerror();}}
+ });
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const {verifySelection,extract}=context.window.InvoiceExtract;
+ const fakeFile={name:'fake.jpg',type:'image/jpeg',size:256};
+ const zeroJpg=new Blob([],{type:'image/jpeg'});Object.assign(zeroJpg,{name:'empty.jpg'});
+ const zeroPdf=new Blob([],{type:'application/pdf'});Object.assign(zeroPdf,{name:'empty.pdf'});
+ const renamedTxt=new Blob(['<html>not an image</html>'],{type:'image/jpeg'});Object.assign(renamedTxt,{name:'invoice.jpg'});
+ const truncatedJpeg=new Blob([new Uint8Array([0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01,0x01,0x00])],{type:'image/jpeg'});Object.assign(truncatedJpeg,{name:'truncated.jpg'});
+ const completeJpeg=new Blob([new Uint8Array([0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01,0xff,0xd9])],{type:'image/jpeg'});Object.assign(completeJpeg,{name:'complete.jpg'});
+ const oversizedPhoto={name:'huge.jpg',type:'image/jpeg',size:25*1024*1024,slice(){return this;},arrayBuffer:async()=>new ArrayBuffer(0)};
+ const oversizedPdf={name:'huge.pdf',type:'application/pdf',size:13*1024*1024,slice(){return this;},arrayBuffer:async()=>new ArrayBuffer(0)};
+
+ assert.equal((await verifySelection([completeJpeg])).length,1);
+ for(const fn of [verifySelection,extract]){
+  await assert.rejects(fn(null),/Choose invoice photos or a PDF first/);
+  await assert.rejects(fn([]),/Choose invoice photos or a PDF first/);
+  await assert.rejects(fn([fakeFile]),/invalid or unreadable file/i);
+  await assert.rejects(fn([zeroJpg]),/empty file/i);
+  await assert.rejects(fn([zeroPdf]),/empty file/i);
+  await assert.rejects(fn([renamedTxt]),/Unsupported or unreadable image/i);
+  await assert.rejects(fn([truncatedJpeg]),/Truncated or incomplete JPEG/i);
+  await assert.rejects(fn([oversizedPhoto]),/under 24 MB/i);
+  await assert.rejects(fn([oversizedPdf]),/under 12 MB/i);
+ }
+});
