@@ -895,7 +895,7 @@ test('multi-photo extractor opens each file in order, reuses one worker, and doe
  assert.equal(calls.at(-1),'terminate');
 });
 
-test('successive photos scan automatically and discard stale or cancelled results',async()=>{
+test('successive photos wait for Submit and discard stale or cancelled results',async()=>{
  const {context,ids,engine}=setup();
  const scans=[];
  Object.assign(context,{AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
@@ -905,10 +905,11 @@ test('successive photos scan automatically and discard stale or cancelled result
  const camera=ids.get('invoicePhoto');
  camera.files=[];camera.onchange();assert.equal(scans.length,0);
  camera.files=[{name:'photo.jpg',type:'image/jpeg'}];
- const first=camera.onchange();
+ camera.onchange();assert.equal(scans.length,0);
+ const first=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].files[0].name,'photo.jpg');
  camera.files=[{name:'second.jpg',type:'image/jpeg'}];
- const second=camera.onchange();
+ camera.onchange();const second=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].signal.aborted,true);
  assert.equal(scans[1].files.length,2);
  assert.equal(scans[1].files[1].name,'second.jpg');
@@ -918,7 +919,7 @@ test('successive photos scan automatically and discard stale or cancelled result
  assert.equal(ids.get('extractedText').value,result.text);
  assert.equal(ids.get('invoiceDrafts').children.length,1);
  assert.equal(ids.get('stageInvoice').disabled,true);
- const third=camera.onchange();ids.get('clearInvoice').onclick();
+ camera.onchange();const third=ids.get('extractInvoice').onclick();ids.get('clearInvoice').onclick();
  assert.equal(scans[2].signal.aborted,true);
  scans[2].resolve(result);await third;
  assert.equal(ids.get('extractedText').value,'');
