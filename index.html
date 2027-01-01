@@ -280,7 +280,7 @@ $('printReport').onclick=()=>{
  else $('reportStatus').textContent='System printing is unavailable in this browser. Download CSV instead.'
 };
 // Import review; no automated price modifications without approval.
-let assistReadings=[],assistSession=null;
+let assistReadings=[],assistSession=null,assistToken=0;
 let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,selectionGeneration=0,verifyingSelection=false,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],unresolvedDrafts=[],correctionDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
 function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;supersedeDesktopImport();pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 // Strict CSV field grammar: quotes only at field boundaries and doubled quotes
@@ -658,6 +658,7 @@ function resetPhotoDraft(keepFile=false){
  $('ingredientReceipt').textContent='';$('viewIngredients').classList.add('hidden');
  cancelInvoiceWork();if(!keepFile){selectionGeneration++;verifyingSelection=false;stopInvoiceCamera();invoiceFiles=[];$('invoicePhoto').value='';if($('invoiceCamera'))$('invoiceCamera').value='';}renderInvoiceSelection();
  $('extractedText').value='';setPhotoStatus('',false);invoiceDrafts=[];unresolvedDrafts=[];correctionDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();
+ clearAssist();
 }
 function suggestFromText(){
  if(allInvoiceDrafts().some(x=>x.approved)&&!confirm('Replace these checked draft suggestions with new suggestions?'))return;
@@ -712,7 +713,7 @@ for(const id of ['invoicePhoto','invoiceCamera']){
 }
 $('clearInvoice').onclick=()=>{supersedeDesktopImport();resetPhotoDraft();$('desktopImportStatus').textContent='';};
 $('cancelExtraction').onclick=()=>{cancelInvoiceWork();setPhotoStatus('Extraction cancelled. No prices calculated. No inventory was changed.',false)};
-$('suggestInvoice').onclick=()=>{if(invoiceController)cancelInvoiceWork();suggestFromText()};$('extractedText').oninput=()=>{if(invoiceController)cancelInvoiceWork();if(!$('extractedText').value.trim()){invoiceDrafts=[];unresolvedDrafts=[];correctionDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();}else refreshDraftStatus()};
+$('suggestInvoice').onclick=()=>{if(invoiceController)cancelInvoiceWork();suggestFromText()};$('extractedText').oninput=()=>{if(assistSession||($('assistResults')&&$('assistResults').children.length)){assistToken++;if(assistSession)assistSession.cancel();$('assistResults').replaceChildren();$('assistStatus').textContent='Invoice text changed. Help results were discarded.';}if(invoiceController)cancelInvoiceWork();if(!$('extractedText').value.trim()){invoiceDrafts=[];unresolvedDrafts=[];correctionDrafts=[];draftText='';unmatchedCount=0;draftTruncated=false;$('skippedText').textContent='';$('skippedInvoice').classList.add('hidden');renderInvoiceDrafts();}else refreshDraftStatus()};
 $('tryPackSample').onclick=()=>{
  if(!active.startsWith('demo-'))return;
  if(invoiceDrafts.length&&!confirm('Replace invoice draft with synthetic supplier sample?'))return;
@@ -722,6 +723,15 @@ $('tryPackSample').onclick=()=>{
 };
 $('addInvoiceDraft').onclick=()=>{if(invoiceDrafts.length>=100)return alert('Limit 100 draft lines per invoice.');invoiceDrafts.push({name:'',qty:'',unit:'lb',price:'',yield:100,source:'',approved:false});renderInvoiceDrafts()};
 
+function clearAssist(){
+ assistToken++;
+ if(assistSession)assistSession.cancel();
+ assistSession=null;assistReadings=[];
+ const panel=$('assistPanel');if(!panel)return;
+ panel.classList.add('hidden');
+ $('assistResults').replaceChildren();$('assistStatus').textContent='';
+ $('assistCancel').classList.add('hidden');
+}
 function assistRowsNow(){
  const C=window.InvoiceAssistConnect;if(!C)return [];
  const rows=[];
@@ -732,31 +742,53 @@ function renderAssistOffer(){
  const panel=$('assistPanel');if(!panel)return;
  const unclear=assistReadings&&assistReadings.length?assistRowsNow():[];
  panel.classList.toggle('hidden',!unclear.length);
- $('assistResults').textContent='';$('assistStatus').textContent=unclear.length?unclear.length+' unclear row(s) can be checked with simulated help. Nothing leaves this device.':'';
+ $('assistResults').replaceChildren();$('assistStatus').textContent=unclear.length?unclear.length+' unclear row(s) can be checked with simulated help. Nothing leaves this device.':'';
  $('assistCancel').classList.add('hidden');
 }
+function assistLine(text){const p=document.createElement('p');p.className='small';p.textContent=text;return p;}
 $('assistHelp').onclick=()=>{
  const C=window.InvoiceAssistConnect,A=window.InvoiceAssist;if(!C||!A)return;
  const unclear=assistRowsNow();if(!unclear.length)return;
- const generation=invoiceGeneration,text=$('extractedText').value;
+ const generation=invoiceGeneration,text=$('extractedText').value,token=++assistToken;
  assistSession=C.createSession();assistSession.start(generation,text,unclear);
  $('assistCancel').classList.remove('hidden');
  $('assistStatus').textContent='Checking unclear rows locally with a simulated response…';
  const response=C.simulateResponse(unclear);
  setTimeout(()=>{
-  if(!assistSession)return;
-  const out=assistSession.apply(generation,$('extractedText').value,response,A.review);
-  if(generation!==invoiceGeneration)return;
-  if(!out.applied){$('assistStatus').textContent=out.reason==='cancelled'?'Help cancelled. Local drafts are unchanged.':'Help result was out of date and was discarded. Local drafts are unchanged.';return;}
+  if(!assistSession||token!==assistToken)return;
+  if(generation!==invoiceGeneration||$('extractedText').value!==text){$('assistStatus').textContent='Help result was out of date and was discarded. Local drafts are unchanged.';$('assistResults').replaceChildren();return;}
+  const out=assistSession.apply(generation,$('extractedText').value,response,(rows,resp)=>C.safeReview(rows,resp,A.review));
+  if(!out.applied){$('assistStatus').textContent=out.reason==='cancelled'?'Help cancelled. Local drafts are unchanged.':'Help result was out of date and was discarded. Local drafts are unchanged.';$('assistResults').replaceChildren();return;}
   $('assistStatus').textContent='Simulated help preview. Nothing is approved or saved.';
-  $('assistResults').innerHTML=out.results.map(x=>{
+  $('assistResults').replaceChildren();
+  for(const x of out.results){
    const src=unclear.find(r=>r.id===x.id);
-   const label=x.state==='candidate'?('Preview: '+x.preview.name+' · '+x.preview.qty+' '+x.preview.unit+' · $'+Number(x.preview.total).toFixed(2)+' · $'+Number(x.preview.unitCost).toFixed(2)+' / '+x.preview.unit):('Needs review: '+(x.reason||'Check original line'));
-   return '<p class="small" data-assist-id="'+x.id+'">'+x.id+' · '+label+(src&&src.conflict?' · conflicting readings':'')+' · not approved</p>';
-  }).join('');
- },0);
+   const disputed=!!(src&&src.conflict);
+   const label=x.state==='candidate'&&!disputed?('Preview: '+x.preview.name+' · '+x.preview.qty+' '+x.preview.unit+' · $'+Number(x.preview.total).toFixed(2)+' · $'+Number(x.preview.unitCost).toFixed(2)+' / '+x.preview.unit):('Needs review: '+(disputed?'conflicting readings — confirm quantity and unit':(x.reason||'Check original line')));
+   const line=assistLine(x.id+' · '+label+(disputed&&src.evidence?' · '+src.evidence.join(' / '):'')+' · not approved');
+   line.dataset.assistId=x.id;
+   const partialOk=x.state==='review'&&!disputed&&x.partial&&x.partial.name;
+   if((x.state==='candidate'||partialOk)&&!disputed){
+    const use=document.createElement('button');use.type='button';use.className='secondary';use.textContent='Use in draft';
+    use.onclick=()=>applyAssistPreview(x,src);
+    line.append(use);
+   }
+   $('assistResults').append(line);
+  }
+ },300);
 };
-$('assistCancel').onclick=()=>{if(assistSession)assistSession.cancel();$('assistStatus').textContent='Help cancelled. Local drafts are unchanged.';$('assistResults').textContent='';$('assistCancel').classList.add('hidden');};
+function applyAssistPreview(x,src){
+ const code=(src&&src.cells||[]).map(String).find(c=>/^\d{4,14}$/.test(c))||'';
+ const target=[...unresolvedDrafts,...correctionDrafts].find(r=>!r.saved&&((code&&String(r.source||'').includes(code))||String(r.name||'').toLowerCase()===String(x.preview.name||'').toLowerCase()));
+ if(!target){$('assistStatus').textContent='No matching review item. Local drafts are unchanged.';return;}
+ if(x.state==='candidate'){target.name=x.preview.name;target.qty=x.preview.qty;target.unit=x.preview.unit;target.price=x.preview.total;}
+ else{const pt=x.partial||{};if(pt.name)target.name=pt.name;if(pt.billedQty&&pt.billedUnit&&!/^(CS|CASE)$/i.test(pt.billedUnit)){target.qty=pt.billedQty;target.unit=InvoiceCore.canonicalUnit(pt.billedUnit)||target.unit;}}
+ target.approved=false;target.edited=true;target.assisted=true;
+ target.warning='Filled from simulated help. Check every field against the photo before approving.';
+ renderInvoiceDrafts();
+ $('assistStatus').textContent='Preview copied into the draft, unchecked. Check it against the photo before approving.';
+}
+$('assistCancel').onclick=()=>{assistToken++;if(assistSession)assistSession.cancel();$('assistStatus').textContent='Help cancelled. Local drafts are unchanged.';$('assistResults').replaceChildren();$('assistCancel').classList.add('hidden');};
 $('extractInvoice').onclick=()=>scanInvoice();
 async function scanInvoice(){
  if(invoiceController)return;

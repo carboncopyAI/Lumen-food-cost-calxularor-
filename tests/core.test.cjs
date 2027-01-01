@@ -1608,8 +1608,10 @@ test('department subtotals do not end the item table: readable and damaged lines
 test('conflicting pack sizes keep the billed price, blank normalized quantity and unit, and are never batch ready',()=>{
  for(const line of ['1 CS Tea 4 x 2 lb 3 x 1 lb 24.00 24.00','1 CS Tea 3 x 1 lb 4 x 2 lb 24.00 24.00','1 CS Tea 4/2 LB 3/1 LB 24.00 24.00']){
   const r=InvoiceCore.suggestions(line);
-  assert.equal(r.rows.length,1,line);
-  const row=r.rows[0];
+  // Lumen: disputed items go to Needs review once, unchecked, with both sources.
+  assert.equal(r.rows.length,0,line);
+  assert.equal(r.unresolved.length,1,line);
+  const row=r.unresolved[0];
   assert.equal(row.price,24,line);
   assert.equal(row.qty,'',line);
   assert.equal(row.unit,'',line);
@@ -1660,11 +1662,12 @@ test('contradictory complete OCR readings of one product stay one review item wi
 test('pack comparison uses one base per dimension and treats equivalent packs as agreeing',()=>{
  for(const line of ['1 CS Tea 2 x 1 oz 2 x 1 g 24.00 24.00','1 CS Tea 2 x 1 g 2 x 1 oz 24.00 24.00','1 CS Tea 2 x 1 L 2 x 1 ml 24.00 24.00','1 CS Tea 2 x 1 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 1 lb 2 x 1 kg 24.00 24.00']){
   const r=InvoiceCore.suggestions(line);
-  assert.equal(r.rows.length,1,line);
-  assert.equal(r.rows[0].qty,'',line);
-  assert.equal(r.rows[0].unit,'',line);
-  assert.match(r.rows[0].warning,/Pack sizes conflict — confirm quantity/,line);
-  assert.equal(InvoiceCore.batchReady(r.rows[0]),false,line);
+  assert.equal(r.rows.length,0,line);
+  assert.equal(r.unresolved.length,1,line);
+  assert.equal(r.unresolved[0].qty,'',line);
+  assert.equal(r.unresolved[0].unit,'',line);
+  assert.match(r.unresolved[0].warning,/Pack sizes conflict — confirm quantity/,line);
+  assert.equal(InvoiceCore.batchReady(r.unresolved[0]),false,line);
  }
  for(const line of ['1 CS Tea 2 x 1 L 2 x 1000 ml 24.00 24.00','1 CS Tea 2 x 1000 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 16 oz 2 x 1 lb 24.00 24.00']){
   const r=InvoiceCore.suggestions(line);

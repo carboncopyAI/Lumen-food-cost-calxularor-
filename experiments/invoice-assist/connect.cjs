@@ -98,51 +98,84 @@ function pageRows(page, readings, parser){
     }else cells=words.map(w=>w.text);
     out.push({id:'p'+page+'r'+(out.length+1),cells,anchors:{...anchors},columns:cols.map(c=>c.label),line,conflict:false,readings:[line]});
   }
-  // Conflicts from both readings of every pass: a line with the same item code or same leading quantity
-  // and description whose pack expressions or billed prices differ, or that the parser marks pack-conflict.
+  // Conflicts from both readings of every pass, matched by item code when present, otherwise by
+  // the same billed quantity, unit and description (physical row content). Price or pack disagreements block previews.
   const codeOf=s=>{const m=/^(?:\d{8,14}\s+)?(\d{4,8})\b/.exec(String(s).trim());return m?m[1]:'';};
+  const wordsOfLine=s=>String(s||'').toLowerCase().replace(/[^a-z0-9x×\/ ]+/g,' ').split(/\s+/).filter(Boolean);
+  const descOf=s=>wordsOfLine(s).filter(w=>/[a-z]{3}/.test(w)&&!/^(?:lbs?|each|case|ea|cs|oz|kg)$/.test(w)&&!/^\d+x\d+/.test(w)).join(' ');
+  const qtyUnitOf=s=>{const m=/(?:^|\s)(\d+(?:\.\d+)?)\s+(ea|each|cs|case|lb|lbs|kg|oz)\b/i.exec(String(s));return m?Number(m[1])+' '+m[2].toLowerCase().replace(/^(each)$/,'ea').replace(/^case$/,'cs').replace(/^lbs$/,'lb'):'';};
+  const billedOf=s=>{const p=pricesOf(s);return p.length>=2?p.slice(-2).map(Number).map(n=>n.toFixed(2)).join('|'):'';};
   const evidence=[];
   for(const r of readings){
     for(const l of String(r.text||'').split(/\r?\n/))if(l.trim())evidence.push(l.trim());
     for(const row of groupRows(tokensOf(r.words)))evidence.push(row.words.map(w=>w.text).join(' '));
   }
   for(const row of out){
-    const s=parser.suggestions(row.line);
-    if(s.rows.some(x=>x.verification&&x.verification.code==='pack-conflict'))row.conflict=true;
-    const code=codeOf(row.line);
-    const mine=packSignature(row.line);
+    const s0=parser.suggestions(row.line);
+    if(s0.rows.some(x=>x.verification&&x.verification.code==='pack-conflict'))row.conflict=true;
+    const code=codeOf(row.line), mine=packSignature(row.line), myBilled=billedOf(row.line);
+    const myDesc=descOf(row.line), myQU=qtyUnitOf(row.line);
     for(const e of evidence){
-      const parts=e.split(/\s+\/\s+|\s+\|\|\s+/);
+      const parts=e.replace(/^CONFLICT\s*\|\s*/i,'').split(/\s+\/\s+|\s+\|\|\s+/).map(x=>x.trim()).filter(Boolean);
       for(const part of parts){
-        if(code&&codeOf(part)!==code)continue;
-        if(!code)continue;
+        let same=false;
+        if(code) same=codeOf(part)===code;
+        else same=!!myDesc&&descOf(part)===myDesc&&(!myQU||!qtyUnitOf(part)||qtyUnitOf(part)===myQU);
+        if(!same)continue;
         const ps=packSignature(part);
         if(ps&&mine&&ps!==mine)row.conflict=true;
-        // Another reading of this item whose own packs disagree is a conflict even if this reading shows no pack.
         const found=ps?ps.split(','):[];
         if(found.length>1&&new Set(found).size>1)row.conflict=true;
         const pr=parser.suggestions(part);
         if(pr.rows.some(x=>x.verification&&x.verification.code==='pack-conflict'))row.conflict=true;
+        const theirBilled=billedOf(part);
+        if(myBilled&&theirBilled&&myBilled!==theirBilled)row.conflict=true;
         if(parts.length>1)row.conflict=true;
         if(!row.readings.includes(part))row.readings.push(part);
       }
-      if(/^CONFLICT\b/.test(e)&&code&&e.includes(code))row.conflict=true;
     }
   }
   return out.map(({line,readings:rd,...rest})=>({...rest,evidence:rd}));
 }
 
 // Only rows the local parser did not verify are sent for help.
+// A verified row suppresses only as many physical rows with that code as were verified.
 function unclearRows(rows, localText, parser){
   const p=parser.suggestions(localText||'');
-  const verified=new Set(p.rows.filter(r=>parser.batchReady(r)).map(r=>String(r.productId||'').split(':').pop()).filter(Boolean));
-  const verifiedNames=new Set(p.rows.filter(r=>parser.batchReady(r)).map(r=>String(r.name||'').toLowerCase()));
+  const counts=new Map();
+  const nameCounts=new Map();
+  for(const r of p.rows.filter(r=>parser.batchReady(r))){
+    const code=String(r.productId||'').split(':').pop();
+    if(code)counts.set(code,(counts.get(code)||0)+1);
+    const n=String(r.name||'').toLowerCase();
+    nameCounts.set(n,(nameCounts.get(n)||0)+1);
+  }
   return rows.filter(r=>{
-    const code=(/^(?:\d{8,14}\s+)?(\d{4,8})\b/.exec(r.cells.join(' ').trim())||[])[1];
-    if(code&&verified.has(code))return false;
-    if(!code&&r.cells.some(c=>verifiedNames.has(c.toLowerCase())))return false;
+    const joined=r.cells.join(' ').trim();
+    const code=(/^(?:\d{8,14}\s+)?(\d{4,8})\b/.exec(joined)||[])[1];
+    if(code){
+      const left=counts.get(code)||0;
+      if(left>0){counts.set(code,left-1);return false;}
+      return true;
+    }
+    const name=r.cells.find(c=>nameCounts.has(String(c).toLowerCase()));
+    if(name){
+      const key=name.toLowerCase(), left=nameCounts.get(key)||0;
+      if(left>0){nameCounts.set(key,left-1);return false;}
+    }
     return true;
   });
+}
+
+function safeReview(rows, response, adapterReview){
+  try{
+    if(!Array.isArray(rows))return [];
+    if(rows.length>100||rows.some(r=>!Array.isArray(r.cells)||r.cells.length>32||r.cells.some(c=>String(c).length>160)))
+      return rows.map(r=>({id:r.id,state:'review',reason:'Too many rows or cells for help. Check the local drafts.',approved:false}));
+    return adapterReview(rows,response);
+  }catch{
+    return (Array.isArray(rows)?rows:[]).map(r=>({id:r&&r.id,state:'review',reason:'Help could not read these rows. Check the local drafts.',approved:false}));
+  }
 }
 
 // Simulated response: proposes column roles from the printed headings only. Never invents values.
@@ -174,5 +207,5 @@ function createSession(){
   };
 }
 
-if(typeof module==='object'&&module.exports)module.exports={pageRows,unclearRows,headerColumns,anchorsFrom,simulateResponse,createSession};else window.InvoiceAssistConnect=Object.freeze({pageRows,unclearRows,simulateResponse,createSession});
+if(typeof module==='object'&&module.exports)module.exports={pageRows,unclearRows,headerColumns,anchorsFrom,simulateResponse,createSession,safeReview};else window.InvoiceAssistConnect=Object.freeze({pageRows,unclearRows,simulateResponse,createSession,safeReview});
 })();

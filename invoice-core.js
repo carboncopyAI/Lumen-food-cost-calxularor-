@@ -386,7 +386,7 @@
     return words.every(w=>charge.has(w)||context.has(w)||filler.has(w));
   }
   function suggestions(text) {
-    const rows=[], unresolved=[], corrections=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
+    let rows=[];const unresolved=[], corrections=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
     let truncated=input.length>200000||lines.length>1500;
     const seenExactLines=new Set();
     const seenProductIds=new Map();
@@ -557,6 +557,19 @@
       seenCorrKeys.add(cKey);
       seenCorrKeys.add('l:'+lineK);
       dedupedCorrections.push(c);
+    }
+    // Disputed pack rows are shown once in Needs review, unchecked, with every source reading.
+    const disputed=rows.filter(x=>x.verification&&x.verification.code==='pack-conflict');
+    if(disputed.length){
+      rows=rows.filter(x=>!(x.verification&&x.verification.code==='pack-conflict'));
+      for(const d of disputed){
+        const parts=String(d.source||'').split(/\s+\/\s+/);
+        const nameGuess=cleanProductName(String(d.name||'').replace(/\b\d{1,4}\s*[x×\/]\s*\d+(?:\.\d+)?\s*(?:lbs?|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/gi,' ').replace(/\s+\$?\d+[.,]\d{2}.*$/,'').replace(/\s+\/.*$/,''));
+        dedupedUnresolved.push({...d,name:nameGuess||d.name,qty:'',unit:'',needsReview:true,approved:false,
+          warning:'Pack sizes conflict — confirm quantity. The billed price is kept; enter the total quantity and unit from the photo.',
+          price:d.price,
+          sources:parts});
+      }
     }
     return {rows,unresolved:dedupedUnresolved,corrections:dedupedCorrections,skipped:skipped.slice(0,100),skippedCount:skipped.length,truncated};
   }
