@@ -469,8 +469,9 @@ function completeItems(){
  return invoiceDrafts.filter(row=>{
   if(row.saved||row.edited||!row.source||!InvoiceCore.valid(row)||Number(row.price)<=0||
     counts.get(key(row))!==1||row.needsReview||row.needsCorrection||
-    (row.sku&&!InvoiceCore.validSku(row.sku))||
-    (row.warning&&row.warning!=='Check the item and the two prices against the photo.'))return false;
+    (row.sku&&!InvoiceCore.validSku(row.sku)))return false;
+  // Photo/PDF rows are batch-eligible only when the parser recorded a cents-verified purchase.
+  if(!row.csv&&!InvoiceCore.batchReady(row))return false;
   if(row.csv)return !InvoiceReview.matchCSV(row,db.inventory).unresolved;
   const match=InvoiceCore.matchIngredient(row,db.inventory,$('invoiceSupplier').value.trim().slice(0,80));
   return !!match.id||match.reason.startsWith('No saved match');

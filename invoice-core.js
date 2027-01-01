@@ -99,10 +99,29 @@
   function isHeaderLine(line){
     return !looksLikePurchase(line)&&headerPrefixRe.test(String(line||'').trim());
   }
+  // Sales-tax and container-deposit charges, including prefixed forms such as
+  // "Sales Tax NY" or "State Bottle Deposit". Product names that merely contain
+  // "tax" or "deposit" (Tax Forms, Deposit Slip Paper) do not match.
+  function isTaxOrDepositCharge(name){
+    let s=identityKey(name).replace(/^(?:\d+\s+)?(?:ea|each|cs|case|lb|lbs)\s+/,'');
+    s=s.replace(/^(?:state|county|city|local)\s+/,'');
+    return /^sales tax(?:\s+[a-z]{2})?$/.test(s)||/^(?:bottle|keg|container|can|case)?\s*deposits?(?:\s+(?:charge|fee))?$/.test(s.trim());
+  }
+  const departmentWords=new Set(['produce','dairy','meat','meats','grocery','groceries','frozen','bakery','deli','seafood','beverage','beverages','dry','perishable','perishables','supplies','paper','chemical','chemicals','poultry','pork','beef','disposables','foodservice','refrigerated','snacks','candy','bread']);
+  // A department/section rollup names a department (optionally with total words)
+  // and carries financial columns, with no product description.
+  function isDepartmentTotal(line){
+    const clean=String(line||'').replace(/[|]/g,' ').replace(/\s+/g,' ').trim();
+    if(/\b(?:ea|each|lb|lbs|kg|cs|case|oz|ct|pk)\b/i.test(clean))return false;
+    if((clean.match(/\d+[.,]\d{2}\b/g)||[]).length<2)return false;
+    const words=clean.toLowerCase().replace(/[^a-z]+/g,' ').trim().split(' ').filter(Boolean);
+    if(!words.some(w=>departmentWords.has(w)))return false;
+    return words.every(w=>departmentWords.has(w)||['total','totals','totale','subtotal','section','dept','department'].includes(w));
+  }
   function isNonProductName(name){
     const s=String(name||'').trim();
     if(!/[A-Za-z]{2}/.test(s))return true;
-    if(isInvoiceCharge(s)||isDepositLabel(s))return true;
+    if(isInvoiceCharge(s)||isDepositLabel(s)||isTaxOrDepositCharge(s))return true;
     return isSummaryLabel(s);
   }
   function stampVerification(row,code,centsMatched){
@@ -349,10 +368,10 @@
       // A department rollup has a short department code and a run of
       // financial columns, without a purchase unit or supplier identifier.
       if(/^[^a-z0-9]*final\s+totale?\b/i.test(line)||/^\d{1,3}\s+tots?\s+for\b/i.test(line))continue;
-      if(/^\d{1,3}\s+[a-z]/i.test(line)&&! /\b(?:ea|each|lb|lbs|kg|cs|case|oz|ct|pk)\b/i.test(line)
-        &&(line.match(/\d+[.,]\d{2}\b/g)||[]).length>=3)continue;
+      if(isDepartmentTotal(line))continue;
       if(isHeaderLine(line))continue;
       if(isInvoiceCharge(line))continue;
+      if(isTaxOrDepositCharge(line.replace(/\s+\$?\d+(?:[.,]\d+)?(?:\s+\$?\d+(?:[.,]\d+)?)*\s*$/,'')))continue;
       const columns=purchaseColumns(line);
       if(columns!==undefined){
         if(columns&&columns.row){addRow(columns.row,uncertainDup);}
@@ -431,7 +450,11 @@
       const nameK=identityKey(u.name);
       const prices=extractPriceTokens(u.source);
       if(pid&&seenProductIds.has(pid))continue;
-      if(nameK&&prices.some(p=>seenRowNamePrices.has(nameK+'|'+p)))continue;
+      // A distinct non-empty product code is a distinct purchase, even when a
+      // shared price token (e.g. a pack column) matches another row's total.
+      if(pid&&seenRowIdentities.some(r=>r.pid&&r.pid!==pid)){
+        // keep: identifiers differ
+      }else if(nameK&&prices.some(p=>seenRowNamePrices.has(nameK+'|'+p)))continue;
       const uKey=pid?('id:'+pid):(nameK?('n:'+nameK+'|'+(prices.at(-1)||'')):('l:'+lineK));
       if(seenUnresolvedKeys.has(uKey)||seenUnresolvedKeys.has('l:'+lineK))continue;
       seenUnresolvedKeys.add(uKey);
