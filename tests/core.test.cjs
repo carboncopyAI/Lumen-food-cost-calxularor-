@@ -1499,3 +1499,72 @@ test('sales tax and bottle deposit charges never become ingredient suggestions o
   assert.equal(r.rows.length,1,line);
  }
 });
+
+
+test('tableTextFromWords locates the item table by row/column boxes, drops retail/margin and footer/contact noise, and parses the $41.50 invoice',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {tableTextFromWords,reconcilePasses}=extBox.window.InvoiceExtract;
+ assert.equal(typeof tableTextFromWords,'function');
+
+ const row=(y,cells)=>cells.map(([x,text])=>({text,bbox:{x0:x,y0:y,x1:x+text.length*10,y1:y+18}}));
+ const words=[
+  ...row(20,[[40,'SYNTHETIC'],[160,'FOODS'],[300,'TEL'],[350,'(555)'],[420,'010-2020']]),
+  ...row(45,[[40,'REMIT'],[110,'TO'],[150,'P.O.'],[200,'BOX'],[250,'441'],[320,'NET'],[365,'30']]),
+  ...row(90,[[40,'Item'],[140,'Qty'],[210,'Unit'],[280,'Pack'],[380,'Description'],[680,'Retail'],[770,'GP%'],[850,'Unit'],[905,'Price'],[990,'Extended']]),
+  ...row(130,[[40,'401001'],[140,'3'],[210,'EA'],[280,'1'],[380,'ROMAINE'],[470,'HEARTS'],[680,'4.99'],[770,'51.9'],[850,'2.40'],[990,'7.20']]),
+  ...row(170,[[40,'401002'],[140,'1'],[210,'CS'],[280,'8x1LB'],[380,'CHICKEN'],[470,'BREAST'],[550,'8X1LB'],[680,'6.99'],[770,'42.8'],[850,'32.00'],[990,'32.00']]),
+  ...row(210,[[40,'401003'],[140,'2'],[210,'EA'],[280,'1'],[380,'GREEN'],[450,'ONIONS'],[680,'2.49'],[770,'53.8'],[850,'1.15'],[990,'2.30']]),
+  ...row(260,[[40,'42'],[90,'PRODUCE'],[680,'41.50'],[770,'55.00'],[850,'13.50']]),
+  ...row(295,[[40,'SUBTOTAL'],[990,'41.50']]),
+  ...row(330,[[40,'PAYMENT'],[130,'TERMS:'],[210,'NET'],[255,'30'],[310,'billing@example.com']])
+ ];
+ const extracted=tableTextFromWords(words);
+ const merged=reconcilePasses(extracted,extracted,InvoiceCore);
+ const r=InvoiceCore.suggestions(merged);
+ assert.equal(r.rows.length,3);
+ assert.equal(r.unresolved.length,0);
+ assert.equal(r.corrections.length,0);
+ assert.equal(Number(r.rows.reduce((s,x)=>s+x.price,0).toFixed(2)),41.5);
+ const chicken=r.rows.find(x=>/CHICKEN/i.test(x.name));
+ assert.equal(chicken.qty,8);
+ assert.equal(chicken.unit,'lb');
+ assert.equal(chicken.billedQty,1);
+ assert.equal(chicken.billedUnit,'case');
+ assert.equal(chicken.price,32);
+ assert.equal(chicken.price/chicken.qty,4);
+});
+
+test('contact information, payment terms and allowances stay out of all ingredient lists while real products survive',()=>{
+ const noise=[
+  'TEL (555) 010-2020 12.00',
+  'REMIT TO P.O. BOX 441 NEW YORK, NY 10001 41.50',
+  'PAYMENT TERMS: NET 30 41.50',
+  'billing@example.com 41.50',
+  'CASE ALLOWANCE -5.00',
+  '1 EA Sales Tax NY 2.00 2.00',
+  '1 EA State Bottle Deposit 2.00 2.00',
+  '42 PRODUCE 41.50 55.00 13.50'
+ ].join('\n');
+ const r=InvoiceCore.suggestions(noise);
+ assert.equal(r.rows.length,0);
+ assert.equal(r.unresolved.length,0);
+ assert.equal(r.corrections.length,0);
+
+ for(const real of ['Total Yogurt 2 EA 3.00 6.00','Balance Bar 2 EA 3.00 6.00','Tax Forms 1 EA 3.00 3.00','Deposit Slip Paper 2 EA 3.00 6.00','Sterno Fuel 1 EA 3.50 3.50']){
+  assert.equal(InvoiceCore.suggestions(real).rows.length,1,real);
+ }
+});
+
+test('damaged final price with reliable qty and unit pre-fills qty and unit while leaving price blank and asking only for the missing total',()=>{
+ const r=InvoiceCore.suggestions('000000001003 401003 2 EA 1 4.98 GREEN ONIONS 2.49 53.8 1.15 2.3?');
+ const items=[...r.unresolved,...r.corrections];
+ assert.equal(items.length,1);
+ assert.equal(items[0].name,'GREEN ONIONS');
+ assert.equal(items[0].qty,2);
+ assert.equal(items[0].unit,'each');
+ assert.equal(items[0].price,'');
+ assert.equal(items[0].approved,false);
+ assert.match(items[0].warning,/total|price/i);
+});

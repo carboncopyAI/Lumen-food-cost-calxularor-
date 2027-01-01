@@ -193,6 +193,99 @@
     target.drawImage(canvas,0,0,zoom.width,zoom.height);
     return zoom;
   }
+  // Flatten Tesseract.js word bounding boxes from data.words or data.blocks.
+  function extractOcrWords(data){
+    if(!data)return [];
+    if(Array.isArray(data.words)&&data.words.length)return data.words;
+    const out=[];
+    for(const block of (data.blocks||[])){
+      for(const para of (block.paragraphs||[])){
+        for(const line of (para.lines||[])){
+          for(const w of (line.words||[]))out.push(w);
+        }
+      }
+    }
+    return out;
+  }
+  // Group OCR word boxes into visual rows by y-overlap, locate the item table header,
+  // exclude retail/margin columns and footer/contact/terms rows, and emit clean table lines.
+  function tableTextFromWords(words){
+    const tokens=(words||[]).map(w=>{
+      const b=w&&w.bbox?w.bbox:w;
+      const text=String(w&&w.text||'').trim();
+      if(!text||!b||!Number.isFinite(b.x0)||!Number.isFinite(b.y0)||!Number.isFinite(b.x1)||!Number.isFinite(b.y1))return null;
+      return {text,x0:b.x0,y0:b.y0,x1:b.x1,y1:b.y1,yc:(b.y0+b.y1)/2,h:Math.max(1,b.y1-b.y0)};
+    }).filter(Boolean);
+    if(!tokens.length)return '';
+    const heights=tokens.map(t=>t.h).sort((a,b)=>a-b);
+    const medH=heights[Math.floor(heights.length/2)]||16;
+    const tol=Math.max(6,medH*0.55);
+    tokens.sort((a,b)=>a.yc-b.yc||a.x0-b.x0);
+    const rows=[];
+    for(const t of tokens){
+      let row=rows.find(r=>Math.abs(t.yc-r.y)<=tol);
+      if(!row){row={y:t.yc,words:[]};rows.push(row);}
+      row.words.push(t);
+      row.y=row.words.reduce((s,w)=>s+w.yc,0)/row.words.length;
+    }
+    rows.sort((a,b)=>a.y-b.y);
+    for(const r of rows)r.words.sort((a,b)=>a.x0-b.x0);
+
+    const headerKw=/^(?:upc|item|code|sku|qty|quantity|ord|shp|shipped|unit|uom|pack|size|desc|description|brand|retail|extret|gp%?|margin|rate|price|ext|extended|amount|total)$/i;
+    let headerIdx=-1;
+    for(let i=0;i<rows.length;i++){
+      const hits=rows[i].words.filter(w=>headerKw.test(w.text.replace(/[^a-zA-Z%]/g,''))).length;
+      if(hits>=3){headerIdx=i;break;}
+    }
+
+    // Identify x-bands of retail/margin columns to drop when unit price & extended columns exist to the right.
+    const dropBands=[];
+    if(headerIdx>=0){
+      const hw=rows[headerIdx].words;
+      const rightPriceX=hw.filter(w=>/^(?:price|rate|extended|ext|amount)$/i.test(w.text.replace(/[^a-zA-Z]/g,''))).map(w=>w.x0);
+      const minPurchaseX=rightPriceX.length?Math.min(...rightPriceX):Infinity;
+      for(let i=0;i<hw.length;i++){
+        const clean=hw[i].text.replace(/[^a-zA-Z%]/g,'').toLowerCase();
+        if(/^(?:retail|extret|gp%?|margin)$/.test(clean)&&hw[i].x0<minPurchaseX){
+          const left=i>0?(hw[i-1].x1+hw[i].x0)/2:hw[i].x0-20;
+          const right=i+1<hw.length?(hw[i].x1+hw[i+1].x0)/2:hw[i].x1+20;
+          dropBands.push([left,right]);
+        }
+      }
+    }
+
+    const footerStartRe=/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totale?s?|total\s+non[\s-]*taxable|total\s+taxable|totals\s+for|payment\s+terms?|terms\s*:|remit\s+to|thank\s+you|tel\b|phone\b|fax\b)/i;
+    const deptRe=/^\d{1,3}\s+(?:produce|dairy|meat|meats|grocery|frozen|bakery|deli|seafood|beverage|beverages|dry|supplies|paper|poultry|pork|beef)\b/i;
+    const out=[],meta=[];
+    let inFooter=false;
+    for(let i=(headerIdx>=0?headerIdx+1:0);i<rows.length;i++){
+      const full=rows[i].words.map(w=>w.text).join(' ').trim();
+      if(!full)continue;
+      if(/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totale?s?|total\s+non[\s-]*taxable|total\s+taxable|totals\s+for)\b/i.test(full)){
+        meta.push(full);
+        if(headerIdx>=0)inFooter=true;
+        continue;
+      }
+      if(inFooter||footerStartRe.test(full)||deptRe.test(full)){
+        if(headerIdx>=0&&footerStartRe.test(full))inFooter=true;
+        continue;
+      }
+      const kept=dropBands.length
+        ?rows[i].words.filter(w=>{const xc=(w.x0+w.x1)/2;return !dropBands.some(([l,r])=>xc>=l&&xc<=r);})
+        :rows[i].words;
+      const line=kept.map(w=>w.text).join(' ').trim();
+      if(line)out.push(line);
+    }
+    return [...out,...meta].join('\n');
+  }
+  function pickPassText(data,parser){
+    const raw=data&&data.text||'';
+    if(!parser)return raw;
+    const boxed=tableTextFromWords(extractOcrWords(data));
+    if(!boxed)return raw;
+    const pr=parser.suggestions(raw),pb=parser.suggestions(boxed);
+    return pb.rows.length>=pr.rows.length&&pb.rows.length>0?boxed:raw;
+  }
   // Reconcile two OCR passes of the same page.
   // Never collapses differing non-empty product IDs; flags uncertain identity when one side lacks an ID;
   // prefers verified readings over unresolved/correction readings; retains plausible damaged product lines.
@@ -289,8 +382,8 @@
         });
         check(signal);
       }
-      const result=await worker.recognize(canvas);check(signal);
-      const raw=result.data.text||'',parser=window.InvoiceCore;
+      const result=await worker.recognize(canvas,{},{text:true,blocks:true});check(signal);
+      const parser=window.InvoiceCore,raw=pickPassText(result.data,parser);
       if(!parser||canvas.width<320||canvas.height<100)return raw;
       const initial=parser.suggestions(raw);
       const hasTableSignals=/unit\s*price|extended|ext\.?\s*price|retail|gp%|pack|item\s*(?:no\.?|#|code)|\d{4,14}/i.test(raw);
@@ -300,8 +393,8 @@
       let zoom;
       try{zoom=prepareTable(canvas);}catch{check(signal);return raw;}
       try{
-        const retry=await worker.recognize(zoom,{tessedit_pageseg_mode:'6'});check(signal);
-        const alternate=retry.data.text||'';
+        const retry=await worker.recognize(zoom,{tessedit_pageseg_mode:'6'},{text:true,blocks:true});check(signal);
+        const alternate=pickPassText(retry.data,parser);
         return reconcilePasses(raw,alternate,parser);
       }finally{zoom.width=zoom.height=1;}
     }
@@ -385,5 +478,5 @@
       if(loadingTask)try{await loadingTask.destroy();}catch{}
     }
   }
-  window.InvoiceExtract=Object.freeze({extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,reconcilePasses,extractPdf});
+  window.InvoiceExtract=Object.freeze({extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,reconcilePasses,tableTextFromWords,extractPdf});
 })();

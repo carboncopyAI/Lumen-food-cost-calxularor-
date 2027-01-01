@@ -76,8 +76,8 @@
 <p class="small" id="quickHint"></p>
 <div class="row"><button type="button" id="selectComplete" class="secondary"></button><button type="button" id="quickSave"></button></div>
 </div><div id="invoiceDrafts"></div>
-<div id="needsReviewSection" class="hidden"><h3 style="margin:14px 0 4px">Needs review</h3><p class="muted small">These product lines could not be verified automatically. Check the source text against the photo and enter missing fields before approving.</p><div id="needsReviewList"></div></div>
-<div id="needsCorrectionSection" class="hidden"><h3 style="margin:14px 0 4px">Needs correction</h3><p class="muted small">These damaged OCR product lines had unreadable codes, units or prices. Check the original text against the photo and enter exact fields before approving.</p><div id="needsCorrectionList"></div></div>
+<div id="exceptionsGroup" class="hidden"><div id="needsReviewSection" class="hidden"><h3 style="margin:14px 0 4px">Needs review</h3><p class="muted small">Check the source text against the photo and enter missing fields before approving.</p><div id="needsReviewList"></div></div>
+<div id="needsCorrectionSection" class="hidden"><h3 style="margin:14px 0 4px">Needs correction</h3><p class="muted small">Check the original text against the photo and enter exact fields before approving.</p><div id="needsCorrectionList"></div></div></div>
 <details id="skippedInvoice" class="hidden"><summary>Unread lines · check the photo</summary><pre id="skippedText" style="white-space:pre-wrap;overflow-wrap:anywhere" class="muted small"></pre></details>
 <button id="stageInvoice" disabled>Add to Ingredients</button></div><p id="ingredientReceipt" role="status" aria-live="polite"></p><button id="viewIngredients" class="secondary hidden">View ingredients</button></div>
 <div class="card" id="pendingCard"><div class="row between"><h2>Pending price updates</h2><button id="applyUpdates" disabled>Save prices</button></div><p id="importStatus" class="muted"></p><div id="pendingRows"></div><div id="approvalPreview" class="metric hidden" aria-live="polite"><h2>Before you approve: projected menu impact</h2><p id="approvalSummary" class="muted"></p><div id="approvalImpacts"></div></div><p class="muted small">Approval replaces saved ingredient purchase terms, not on-hand stock counts. Menu selling prices are never changed automatically.</p></div></section><section id="watchView" class="hidden">
@@ -491,22 +491,23 @@ function refreshDraftStatus(){
  const stale=$('extractedText').value!==draftText,busy=!!invoiceController;
  $('stageInvoice').textContent=onlyNewIngredients(selected)?'Add to Ingredients':'Review price updates';
  $('stageInvoice').disabled=!selected.length||invalid||stale||busy;
- const ready=completeItems(),remaining=all.filter(r=>!r.saved).length-ready.length;
+ const ready=completeItems(),exceptionCount=unresolvedDrafts.filter(r=>!r.saved).length+correctionDrafts.filter(r=>!r.saved).length;
+ const selectedSum=selected.reduce((s,r)=>s+(Number.isFinite(Number(r.price))?Number(r.price):0),0);
  $('quickReview').classList.toggle('hidden',!all.length||busy||stale);
- $('quickHint').textContent=(remaining?remaining+' other lines to check. ':'')+'Compare prices with the photo or file. Tap a line to edit. Only checked items will be saved.';
+ $('quickHint').textContent='Compare prices with the photo or file. Tap a line to edit. Only checked items will be saved.';
  $('selectComplete').disabled=!ready.length;
  $('selectComplete').textContent=!ready.length?'Check lines below':(ready.every(r=>r.approved)?'Uncheck ':'Select ')+ready.length+' complete';
  $('quickSave').disabled=$('stageInvoice').disabled;
- $('quickSave').textContent=selected.length?$('stageInvoice').textContent+' ('+selected.length+')': 'Nothing selected';
- const reviewNote=(unresolvedDrafts.length?' · '+unresolvedDrafts.length+' need review':'')+(correctionDrafts.length?' · '+correctionDrafts.length+' need correction':'');
+ $('quickSave').textContent=selected.length?$('stageInvoice').textContent+' ('+selected.length+' · '+cash(selectedSum)+')':'Nothing selected';
+ const attentionNote=exceptionCount?' · '+exceptionCount+(exceptionCount===1?' exception':' exceptions'):'';
  $('draftStatus').textContent=stale?'Extracted text changed. Find suggestions in text again before staging.':
-  all.length?selected.length+' of '+all.length+' checked'+reviewNote+(invalid?' · Correct invalid amounts.':''):'No suggestions yet.';
+  all.length?selected.length+' of '+all.length+' selected'+(selected.length&&!invalid?' ('+cash(selectedSum)+')':'')+attentionNote+(invalid?' · Correct invalid amounts.':''):'No suggestions yet.';
  const box=$('invoiceBreakdown');box.replaceChildren();
  box.classList.toggle('hidden',stale||busy||!invoiceDrafts.length);
  if(stale||busy||!invoiceDrafts.length)return;
  const t=InvoiceReview.totals([...invoiceDrafts,...unresolvedDrafts.filter(InvoiceCore.valid),...correctionDrafts.filter(InvoiceCore.valid)],draftText);
- 
- box.append(element('p','Items: '+(t.total===null||t.invalid?'incomplete':cash(t.total))+' · Selected for review: '+(t.selected===null||t.selectedInvalid?'incomplete':(t.selectedCount?cash(t.selected):'none'))));
+ const partialLabel=exceptionCount?' (partial — '+exceptionCount+(exceptionCount===1?' line needs attention)':' lines need attention)'):'';
+ box.append(element('p','Items: '+(t.total===null||t.invalid?'incomplete':cash(t.total))+partialLabel+' · Selected for review: '+(t.selected===null||t.selectedInvalid?'incomplete':(t.selectedCount?cash(t.selected):'none'))));
  let match;
  if(t.declared.ambiguous)match='Multiple subtotal labels found; verify the original document manually.';
  else if(t.declared.value===null)match='No subtotal found. Check for missing items.';
@@ -514,7 +515,8 @@ function refreshDraftStatus(){
  else if(t.diff===0)match='Detected subtotal '+cash(t.declared.value)+' matches.';
  else match='Detected subtotal '+cash(t.declared.value)+' differs from the draft line sum by '+cash(Math.abs(t.diff))+' ('+(t.diff<0?'below':'above')+'). Verify missing or incorrect lines.';
  const note=element('p',match);if(t.diff!==null&&t.diff!==0)note.className='error';box.append(note);
- if(unmatchedCount||draftTruncated)box.append(element('p',(unmatchedCount?unmatchedCount+' unmatched or overlong line(s). ':'')+(draftTruncated?'Extraction limits reached; additional lines may be omitted. ':'')+'Compare against the photo before saving.'));
+ const extraUnread=Math.max(0,unmatchedCount-exceptionCount);
+ if(extraUnread||draftTruncated)box.append(element('p',(extraUnread?extraUnread+' unread line(s) collapsed below. ':'')+(draftTruncated?'Extraction limits reached; additional lines may be omitted. ':'')+'Compare against the photo before saving.'));
  const foot=element('p','Excludes tax, freight and invoice discounts.');foot.className='muted small';box.append(foot)
 }
 function renderDraftList(host,list,prefix,alwaysShowSource){
@@ -534,7 +536,10 @@ function renderDraftList(host,list,prefix,alwaysShowSource){
   function updateLine(){
    name.textContent=row.name||'Missing item';
    const valid=InvoiceCore.valid(row);
-   amount.textContent=valid?row.qty+' '+row.unit+' · '+watchCash(Number(row.price)/Number(row.qty))+' / '+row.unit:'Enter quantity, unit and price';
+   const unitCost=valid?watchCash(Number(row.price)/Number(row.qty))+' / '+row.unit:'';
+   const caseLead=valid&&row.billedUnit==='case'&&row.packSize?row.billedQty+' case ('+row.packSize+') → ':'';
+   amount.textContent=valid?caseLead+row.qty+' '+row.unit+' · '+unitCost:
+    (row.qty&&row.unit&&!String(row.price??'').trim()?row.qty+' '+row.unit+' · Enter line total':'Enter quantity, unit and price');
    if(!valid&&row.printedRate)amount.textContent='Unit price '+watchCash(row.printedRate)+' · Confirm quantity and unit';
    total.textContent=String(row.price??'').trim()&&Number.isFinite(Number(row.price))?cash(row.price):'—';
    check.disabled=!valid;
@@ -575,6 +580,7 @@ function renderInvoiceDrafts(){
  renderDraftList($('needsCorrectionList'),correctionDrafts,'needsCorrection',true);
  $('needsReviewSection').classList.toggle('hidden',!unresolvedDrafts.length);
  $('needsCorrectionSection').classList.toggle('hidden',!correctionDrafts.length);
+ $('exceptionsGroup').classList.toggle('hidden',!unresolvedDrafts.length&&!correctionDrafts.length);
  refreshDraftStatus();
 }
 if(typeof navigator==='undefined'||!navigator.mediaDevices?.getUserMedia)$('importView').classList.add('noLiveCamera');
