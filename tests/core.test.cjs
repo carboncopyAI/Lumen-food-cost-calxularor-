@@ -899,17 +899,17 @@ test('successive photos wait for Submit and discard stale or cancelled results',
  const {context,ids,engine}=setup();
  const scans=[];
  Object.assign(context,{AbortController,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}},
-  InvoiceExtract:{validateSelection(){},extract(files,{signal}){
+  InvoiceExtract:{validateSelection(){},verifySelection:async f=>f,extract(files,{signal}){
    return new Promise(resolve=>scans.push({files,signal,resolve}));
   }}});
  const camera=ids.get('invoicePhoto');
- camera.files=[];camera.onchange();assert.equal(scans.length,0);
+ camera.files=[];await camera.onchange();assert.equal(scans.length,0);
  camera.files=[{name:'photo.jpg',type:'image/jpeg'}];
- camera.onchange();assert.equal(scans.length,0);
+ await camera.onchange();await Promise.resolve();assert.equal(scans.length,0);
  const first=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].files[0].name,'photo.jpg');
  camera.files=[{name:'second.jpg',type:'image/jpeg'}];
- camera.onchange();const second=ids.get('extractInvoice').onclick();
+ await camera.onchange();await Promise.resolve();const second=ids.get('extractInvoice').onclick();
  assert.equal(scans[0].signal.aborted,true);
  assert.equal(scans[1].files.length,2);
  assert.equal(scans[1].files[1].name,'second.jpg');
@@ -919,7 +919,7 @@ test('successive photos wait for Submit and discard stale or cancelled results',
  assert.equal(ids.get('extractedText').value,result.text);
  assert.equal(ids.get('invoiceDrafts').children.length,1);
  assert.equal(ids.get('stageInvoice').disabled,true);
- camera.onchange();const third=ids.get('extractInvoice').onclick();ids.get('clearInvoice').onclick();
+ await camera.onchange();await Promise.resolve();const third=ids.get('extractInvoice').onclick();ids.get('clearInvoice').onclick();
  assert.equal(scans[2].signal.aborted,true);
  scans[2].resolve(result);await third;
  assert.equal(ids.get('extractedText').value,'');
@@ -1005,4 +1005,328 @@ test('supplier CSV rows that are fuel or delivery surcharges are left out, other
  const {engine}=setup();
  const rows=engine.parsedCSV('name,price,quantity,unit\nTurkey breast,48,10,lb\nFuel surcharge,3.50,1,each\nFUEL SURCHG,3.50,1,each\nDelivery/fuel fee,5,1,each\nSterno fuel,36,24,each\nEnergy drink,18,12,each\n');
  assert.equal(rows.map(r=>r.name).join('|'),'Turkey breast|Sterno fuel|Energy drink');
+});
+
+test('P0 adversarial processing boundary: direct calls with null, [], fake File, zero-byte, oversized, renamed .jpg and truncated JPEG reject cleanly',async()=>{
+ const context=vm.createContext({
+  URL,DOMException,
+  window:{},
+  document:{baseURI:'https://example.test/',createElement:()=>({width:0,height:0,getContext:()=>({fillRect(){},drawImage(){}})})},
+  createImageBitmap:async f=>{
+   const bytes=new Uint8Array(await f.arrayBuffer());
+   if(bytes.length>=2&&bytes[0]===0xff&&bytes[1]===0xd8)return {width:100,height:100,close(){}};
+   throw Error('not an image');
+  },
+  Image:class{set src(v){this.onerror();}}
+ });
+ vm.runInContext(readFileSync(join(__dirname,'..','invoice-extract.js'),'utf8'),context);
+ const {validateSelection,verifySelection,extract,verifyPdfHeader,extractPdf}=context.window.InvoiceExtract;
+ assert.throws(()=>validateSelection(null),/Choose invoice photos first/);
+ assert.throws(()=>validateSelection([null]),/invalid file/i);
+ assert.throws(()=>validateSelection([{name:'a.jpg',type:'image/jpeg',size:NaN}]),/empty file/i);
+ const fakeFile={name:'fake.jpg',type:'image/jpeg',size:256};
+ const zeroJpg=new Blob([],{type:'image/jpeg'});Object.assign(zeroJpg,{name:'empty.jpg'});
+ const renamedTxt=new Blob(['<html>not an image</html>'],{type:'image/jpeg'});Object.assign(renamedTxt,{name:'invoice.jpg'});
+ const truncatedJpeg=new Blob([new Uint8Array([0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01,0x01,0x00])],{type:'image/jpeg'});Object.assign(truncatedJpeg,{name:'truncated.jpg'});
+ const completeJpeg=new Blob([new Uint8Array([0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01,0xff,0xd9])],{type:'image/jpeg'});Object.assign(completeJpeg,{name:'complete.jpg'});
+ const oversizedPhoto={name:'huge.jpg',type:'image/jpeg',size:25*1024*1024,slice(){return this;},arrayBuffer:async()=>new ArrayBuffer(0)};
+ assert.equal((await verifySelection([completeJpeg])).length,1);
+ for(const fn of [verifySelection,extract]){
+  await assert.rejects(fn(null),/Choose invoice photos first/);
+  await assert.rejects(fn([]),/Choose invoice photos first/);
+  await assert.rejects(fn([fakeFile]),/invalid or unreadable file/i);
+  await assert.rejects(fn([zeroJpg]),/empty file/i);
+  await assert.rejects(fn([renamedTxt]),/Unsupported or unreadable image/i);
+  await assert.rejects(fn([truncatedJpeg]),/Truncated or incomplete JPEG/i);
+  await assert.rejects(fn([oversizedPhoto]),/under 24 MB/i);
+ }
+ // Item 4: header-only PDF check explicitly distinguishes "looks like a PDF" from confirmed readability.
+ const headerOnlyPdf=new Blob(['%PDF-1.4\ngarbage'],{type:'application/pdf'});Object.assign(headerOnlyPdf,{name:'header-only.pdf'});
+ const headerCheck=await verifyPdfHeader(headerOnlyPdf);
+ assert.equal(headerCheck.headerValid,true);
+ assert.equal(headerCheck.confirmedReadable,false);
+ assert.match(headerCheck.status,/Looks like a PDF/i);
+ const notPdf=new Blob(['not a pdf'],{type:'application/pdf'});Object.assign(notPdf,{name:'fake.pdf'});
+ await assert.rejects(verifyPdfHeader(notPdf),/not a readable PDF/i);
+ await assert.rejects(extractPdf(null),/Choose a PDF or CSV file first/i);
+ await assert.rejects(extractPdf({name:'fake.pdf',type:'application/pdf',size:100}),/invalid or unreadable file/i);
+});
+
+test('Item 7 multi-line invoice extraction verifies name, qty, unit, unit price, extended total and flags uncertain values instead of guessing',()=>{
+ const invoiceText=[
+  'SYNTHETIC DISTRIBUTOR INVOICE',
+  'Turkey breast 10 lb 4.80 48.00',
+  'SKU CHED-10 | Cheddar cheese 2 cases 2 x 5 lb 21.00 42.00',
+  '000000000101 555001 4 LB 1 6.00 SAMPLE BEEF 4.00 20.0 3.50 14.00',
+  '000000000103 555003 2 CS 12 19.00 SAMPLE PEARS 2.33 15.1 10.75 21.50',
+  '000000000104 555004 3 BA 1 4.00 SAMPLE HERBS 2.00 10.0 2.50 7.50',
+  'Bad math bacon 10 lb 5.00 99.00',
+  'Fuel surcharge 1 each 4.50',
+  'SUBTOTAL 133.00'
+ ].join('\n');
+ const res=InvoiceCore.suggestions(invoiceText);
+ // 5 parsed lines (bad-math skipped, fuel surcharge excluded)
+ assert.equal(res.rows.length,5);
+ assert.equal(res.skippedCount,1);
+ assert.match(res.skipped[0],/Bad math bacon/);
+ // Line 1: standard unit price * qty = extended total
+ assert.equal(res.rows[0].name,'Turkey breast');
+ assert.equal(res.rows[0].qty,10);
+ assert.equal(res.rows[0].unit,'lb');
+ assert.equal(res.rows[0].price,48);
+ assert.equal(res.rows[0].approved,false);
+ // Line 2: explicit pack conversion with SKU & warning
+ assert.equal(res.rows[1].name,'Cheddar cheese');
+ assert.equal(res.rows[1].sku,'CHED-10');
+ assert.equal(res.rows[1].qty,20);
+ assert.equal(res.rows[1].unit,'lb');
+ assert.equal(res.rows[1].price,42);
+ assert.match(res.rows[1].warning,/Explicit pack conversion/);
+ // Line 3: distributor table with unit price (printedRate) and extended total
+ assert.equal(res.rows[2].name,'SAMPLE BEEF');
+ assert.equal(res.rows[2].qty,4);
+ assert.equal(res.rows[2].unit,'lb');
+ assert.equal(res.rows[2].printedRate,3.5);
+ assert.equal(res.rows[2].price,14);
+ // Line 4: case without clear size -> qty & unit left blank and flagged, never guessed
+ assert.equal(res.rows[3].name,'SAMPLE PEARS');
+ assert.equal(res.rows[3].qty,'');
+ assert.equal(res.rows[3].unit,'');
+ assert.equal(res.rows[3].printedRate,10.75);
+ assert.equal(res.rows[3].price,21.5);
+ assert.match(res.rows[3].warning,/case\(s\).*enter total weight or count and unit/i);
+ // Line 5: uncertain unit BA -> unit left blank and flagged, never guessed
+ assert.equal(res.rows[4].name,'SAMPLE HERBS');
+ assert.equal(res.rows[4].qty,3);
+ assert.equal(res.rows[4].unit,'');
+ assert.equal(res.rows[4].printedRate,2.5);
+ assert.equal(res.rows[4].price,7.5);
+ assert.match(res.rows[4].warning,/Unit unclear/i);
+});
+
+
+test('distributor table rows handle trailing border artifacts, noisy OCR, misread units, and dual qty columns without inventing values',()=>{
+ const noisy=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50 I',
+  '000000001002 401002 2 CS 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.50 B',
+  '000000001003 401003 2 CS 12 27.96 MEADOW BARTLETT PEARS 2.33 23.1 10.75 21.50 Bh',
+  '000000001004 401004 4 E4 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15.00 Bb',
+  '000000001005 401005 5 LB 1 34.95 CRESTVIEW CHEDDAR BLOCK 6.99 39.9 4.20 21.00 x',
+  '401006 2 2 CS 24 CT OAKRIDGE BRIOCHE ROLLS 24 CT 1.99 24.6 18.00 36.00 T',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50 Bh',
+  '000000009002 900002 1 EA 1 .00 DELIVERY FEE .00 .0 6.00 6.00 J',
+  'PROMO ALLOWANCE -5.00',
+  'SUBTOTAL 125.00',
+  'TOTALS FOR: 11 PRODUCE & DAIRY 125.00',
+  'Final Totals 134.50 134.50 25.00 18.59'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(noisy);
+ assert.equal(x.rows.length,6);
+ assert.deepEqual(x.rows.map(r=>[r.name,r.qty,r.unit,r.price,r.printedRate]),[
+  ['NORTHVALE ROMAINE HEARTS',3,'each',10.5,3.5],
+  ['VALLEY RUSSET POTATO 15 LB',30,'lb',21.5,10.75],
+  ['MEADOW BARTLETT PEARS','','',21.5,10.75],
+  ['HARBOR SWEET ONIONS',4,'',15,3.75],
+  ['CRESTVIEW CHEDDAR BLOCK',5,'lb',21,4.2],
+  ['OAKRIDGE BRIOCHE ROLLS 24 CT',48,'each',36,18],
+ ]);
+ assert.equal(x.unresolved.length,0);
+ assert.ok(x.rows.every(r=>r.approved===false));
+});
+
+test('unresolved product lines surface for review with source text and blank uncertain fields while excluding fees and summary rows',()=>{
+ const text=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 3 EA 1 17.97 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20',
+  '000000001003 401003 ? ?? 1 12.00 RIVERBEND OLIVE OIL 5.49 27.1 24.00',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50',
+  'ALLOWANCE -5.00',
+  'SUBTOTAL 53.70',
+  'Total Non-Taxable 53.70 53.70'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(text);
+ assert.equal(x.rows.length,1);
+ assert.equal(x.rows[0].name,'NORTHVALE ROMAINE HEARTS');
+ assert.equal(x.unresolved.length,2);
+ for(const u of x.unresolved){
+  assert.equal(u.approved,false);
+  assert.equal(u.needsReview,true);
+  assert.equal(u.qty,'');
+  assert.equal(u.unit,'');
+  assert.equal(u.price,'');
+  assert.ok(u.source.length>0);
+  assert.ok(u.warning.length>0);
+ }
+ assert.match(x.unresolved[0].source,/SUNRIDGE ROMA TOMATOES/);
+ assert.match(x.unresolved[1].source,/RIVERBEND OLIVE OIL/);
+});
+
+test('duplicate product rows across overlapping pages or passes are deduplicated once, preferring validated rows',()=>{
+ const text=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50 I',
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 3 EA 1 17.97 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20',
+  '000000001002 401002 6 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(text);
+ assert.equal(x.rows.length,2);
+ assert.equal(x.unresolved.length,0);
+ assert.deepEqual(x.rows.map(r=>[r.name,r.qty,r.price]),[
+  ['NORTHVALE ROMAINE HEARTS',3,10.5],
+  ['SUNRIDGE ROMA TOMATOES',6,19.2]
+ ]);
+});
+
+
+test('distinct purchases sharing a name or total are never silently dropped, including distinct UPC codes',()=>{
+ const sameNameDiffTerms=InvoiceCore.suggestions('1 EA Green Tea 2.00 2.00\n2 EA Green Tea 1.00 2.00');
+ assert.equal(sameNameDiffTerms.rows.length,2);
+ assert.deepEqual(sameNameDiffTerms.rows.map(r=>[r.name,r.qty,r.printedRate,r.price]),[
+  ['Green Tea',1,2,2],
+  ['Green Tea',2,1,2]
+ ]);
+ assert.equal(sameNameDiffTerms.rows.reduce((s,r)=>s+r.price,0),4);
+
+ const distinctCodes=InvoiceCore.suggestions([
+  '000000001001 401001 1 EA 1 5.99 GREEN TEA 5.99 40.0 2.00 2.00',
+  '000000001002 401002 1 EA 1 5.99 GREEN TEA 5.99 40.0 2.00 2.00'
+ ].join('\n'));
+ assert.equal(distinctCodes.rows.length,2);
+ assert.equal(distinctCodes.rows.reduce((s,r)=>s+r.price,0),4);
+});
+
+test('exact-cent verification applies consistently to name-first and pack branches; mismatches route to review with blank fields',()=>{
+ const nameFirst=InvoiceCore.suggestions('Mint 2 each 1.00 2.02');
+ assert.equal(nameFirst.rows.length,0);
+ assert.equal(nameFirst.unresolved.length,1);
+ assert.equal(nameFirst.unresolved[0].qty,'');
+ assert.equal(nameFirst.unresolved[0].unit,'');
+ assert.equal(nameFirst.unresolved[0].price,'');
+ assert.equal(nameFirst.unresolved[0].approved,false);
+ assert.equal(nameFirst.unresolved[0].needsReview,true);
+ assert.match(nameFirst.unresolved[0].warning,/does not match|verified|total/i);
+
+ const packMismatch=InvoiceCore.suggestions('Turkey breast 2 cases 2 x 5 lb 10.00 20.02');
+ assert.equal(packMismatch.rows.length,0);
+ assert.equal(packMismatch.unresolved.length,1);
+ assert.equal(packMismatch.unresolved[0].qty,'');
+ assert.equal(packMismatch.unresolved[0].price,'');
+});
+
+test('garbled symbol-heavy non-product OCR lines are excluded from Needs review',()=>{
+ const garbled=[
+  'Ce re EO cee eee CE Ec CN 10.50',
+  '||| === ### --- 12.00',
+  'a b c d e 4.99',
+  '000000001008 401008 3 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(garbled);
+ assert.equal(x.rows.length,0);
+ assert.equal(x.unresolved.length,1);
+ assert.match(x.unresolved[0].name,/SUNRIDGE ROMA TOMATOES/);
+});
+
+test('OCR pass reconciliation prefers verified readings over unresolved ones, preserves separate purchases sharing a name, and flags conflicts',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {reconcilePasses}=extBox.window.InvoiceExtract;
+ assert.equal(typeof reconcilePasses,'function');
+
+ // 1. Damaged primary reading + valid secondary reading -> verified reading wins
+ const pass1=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 3 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const pass2=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 6 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const merged1=InvoiceCore.suggestions(reconcilePasses(pass1,pass2,InvoiceCore));
+ assert.equal(merged1.rows.length,2);
+ assert.equal(merged1.unresolved.length,0);
+ assert.deepEqual(merged1.rows.map(r=>[r.name,r.qty,r.price]),[
+  ['NORTHVALE ROMAINE HEARTS',3,10.5],
+  ['SUNRIDGE ROMA TOMATOES',6,19.2]
+ ]);
+
+ // 2. Separate purchases sharing a name survive reconciliation intact
+ const sep='1 EA Green Tea 2.00 2.00\n2 EA Green Tea 1.00 2.00';
+ const merged2=InvoiceCore.suggestions(reconcilePasses(sep,sep,InvoiceCore));
+ assert.equal(merged2.rows.length,2);
+ assert.equal(merged2.rows.reduce((s,r)=>s+r.price,0),4);
+
+ // 3. Conflicting verified readings for the same product code are flagged, never silently dropped
+ const conf1='000000001005 401005 5 LB 1 34.95 CRESTVIEW CHEDDAR BLOCK 6.99 39.9 4.20 21.00';
+ const conf2='000000001005 401005 4 LB 1 34.95 CRESTVIEW CHEDDAR BLOCK 6.99 39.9 4.20 16.80';
+ const merged3=InvoiceCore.suggestions(reconcilePasses(conf1,conf2,InvoiceCore));
+ assert.ok(merged3.rows.length===0&&merged3.unresolved.length>=1||merged3.rows.some(r=>/conflict|verify/i.test(r.warning)));
+});
+
+
+test('reconcilePasses never collapses distinct non-empty product codes across passes in either order',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {reconcilePasses}=extBox.window.InvoiceExtract;
+
+ const a='111111111111 123456 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ const b='222222222222 234567 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ for(const [r1,r2] of [[a,b],[b,a]]){
+  const parsed=InvoiceCore.suggestions(reconcilePasses(r1,r2,InvoiceCore));
+  assert.equal(parsed.rows.length,2,'expected 2 distinct rows, got '+parsed.rows.length);
+  assert.equal(parsed.rows.reduce((s,x)=>s+x.price,0),4);
+ }
+
+ // Identical IDs agree -> deduplicated to 1
+ const sameId=InvoiceCore.suggestions(reconcilePasses(a,a,InvoiceCore));
+ assert.equal(sameId.rows.length,1);
+
+ // One side has an ID and the other has a missing/damaged ID -> keep both and flag uncertain identity
+ const noId='1 EA Green Tea 2.00 2.00';
+ for(const [r1,r2] of [[a,noId],[noId,a]]){
+  const parsed=InvoiceCore.suggestions(reconcilePasses(r1,r2,InvoiceCore));
+  assert.equal(parsed.rows.length,2);
+  assert.ok(parsed.rows.every(r=>/uncertain identity|possible duplicate/i.test(r.warning)));
+ }
+});
+
+test('plausible damaged product lines survive reconcilePasses into corrections with blank fields while headers and fees stay excluded',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {reconcilePasses}=extBox.window.InvoiceExtract;
+
+ const pass1=[
+  'UPC Item No. Qty Unit Description Unit Price Extended Price',
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '0000000010?? 401002 2 C$ 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.5',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15 00',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50',
+  'Ce re EO cee eee CE Ec 10.5',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+ const pass2=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 2 CS 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.50',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15.0',
+  'DELIVERY FEE 6.00',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+
+ const merged=InvoiceCore.suggestions(reconcilePasses(pass1,pass2,InvoiceCore));
+ // Romaine + Potato verified (Potato fixed in pass2 so it must NOT duplicate in corrections)
+ assert.equal(merged.rows.length,2);
+ assert.deepEqual(merged.rows.map(r=>r.name),['NORTHVALE ROMAINE HEARTS','VALLEY RUSSET POTATO 15 LB']);
+ // Harbor Sweet Onions stays in corrections once (with blank uncertain fields & original source text)
+ assert.equal(merged.corrections.length,1);
+ assert.match(merged.corrections[0].source,/HARBOR SWEET ONIONS/);
+ assert.equal(merged.corrections[0].qty,'');
+ assert.equal(merged.corrections[0].unit,'');
+ assert.equal(merged.corrections[0].price,'');
+ assert.equal(merged.corrections[0].approved,false);
+ assert.equal(merged.corrections[0].needsCorrection,true);
+ // Zero headers, fees, or gibberish in rows, unresolved, or corrections
+ const allText=[...merged.rows,...merged.unresolved,...merged.corrections].map(x=>x.name+' '+x.source).join(' | ');
+ assert.ok(!/FUEL SURCHARGE|DELIVERY FEE|UPC Item No|Ce re EO/i.test(allText),allText);
 });

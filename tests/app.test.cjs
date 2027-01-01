@@ -781,12 +781,12 @@ test('invalid mixed selection and unreadable HEIC give useful local fallback wit
  assert.match(await p.textContent('#photoStatus'),/Choose JPEG/);
  assert.equal(await p.isDisabled('#extractInvoice'),true);
  await photo.setInputFiles({name:'iphone.heic',mimeType:'image/heic',buffer:Buffer.from('invalid heic')});
- await submitPhoto(p);
- await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
+ await p.waitForFunction(()=>/cannot open this HEIC\/HEIF/.test(document.querySelector('#photoStatus').textContent));
  assert.match(await p.textContent('#photoStatus'),/cannot open this HEIC\/HEIF.*screenshot/);
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
+ assert.equal(await p.locator('#invoicePreview').isVisible(),false);
  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]').count(),0);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
- await p.click('#clearInvoice');
  assert.equal(await photo.inputValue(),'');
  assert.equal(await p.isDisabled('#extractInvoice'),true);
 });
@@ -806,8 +806,10 @@ test('consecutive photos capture multiple invoice pages in order and keep invent
  }
  const before=await p.evaluate(()=>localStorage.getItem('lumen-v3-'+localStorage.getItem('lumen-v3-active')));
  await capture(['SYNTHETIC INVOICE','Turkey breast 10 pounds 48.00']);
+ await p.waitForFunction(()=>/1 file\(s\) ready/.test(document.querySelector('#invoiceSelection').textContent));
  assert.match(await p.textContent('#invoiceSelection'),/1 file\(s\) ready/);
  await capture(['Cheddar cheese 10 pounds 42.00','SUBTOTAL 90.00']);
+ await p.waitForFunction(()=>/2 file\(s\) ready/.test(document.querySelector('#invoiceSelection').textContent));
  assert.match(await p.textContent('#invoiceSelection'),/2 file\(s\) ready: 1\. image\.jpg · 2\. image\.jpg/);
  assert.equal(await camera.inputValue(),'');
  await submitPhoto(p);
@@ -823,17 +825,20 @@ test('consecutive photos capture multiple invoice pages in order and keep invent
 test('camera selection validates batches, retains valid photos on rejected capture and clears across workspaces',async t=>{
  const p=await setup(t);await p.click('#tabImport');
  const camera=p.locator('#invoicePhoto'),gallery=p.locator('#invoicePhoto');
- const jpeg={name:'captured.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')};
- await gallery.setInputFiles({name:'existing.jpg',mimeType:'image/jpeg',buffer:Buffer.from('placeholder')});
+ const validJpegBuf=Buffer.from(await p.evaluate(()=>{const c=document.createElement('canvas');c.width=16;c.height=16;const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,16,16);return c.toDataURL('image/jpeg',0.9).split(',')[1];}),'base64');
+ const jpeg={name:'captured.jpg',mimeType:'image/jpeg',buffer:validJpegBuf};
+ await gallery.setInputFiles({name:'existing.jpg',mimeType:'image/jpeg',buffer:validJpegBuf});
+ await p.waitForFunction(()=>/1 file\(s\) ready/.test(document.querySelector('#invoiceSelection').textContent));
  for(let i=0;i<4;i++){
   await camera.setInputFiles(jpeg);
-  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
+  await p.waitForFunction(n=>document.querySelector('#invoiceSelection').textContent.includes(n+' file(s) ready'),i+2);
  }
  assert.match(await p.textContent('#invoiceSelection'),/5 file\(s\) ready/);
  await camera.setInputFiles(jpeg);
- assert.match(await p.textContent('#photoStatus'),/up to 5 photos.*Previous selection kept/);
+ await p.waitForFunction(()=>/up to 5 photos.*Previous selection kept/.test(document.querySelector('#photoStatus').textContent));
  assert.match(await p.textContent('#invoiceSelection'),/5 file\(s\) ready/);
  await gallery.setInputFiles({name:'bad.txt',mimeType:'text/plain',buffer:Buffer.from('x')});
+ await p.waitForFunction(()=>/(?:up to 5 photos|Choose JPEG).*Previous selection kept/.test(document.querySelector('#photoStatus').textContent));
  assert.match(await p.textContent('#invoiceSelection'),/5 file/);
  assert.equal(await p.isDisabled('#extractInvoice'),false);
  p.once('dialog',d=>d.accept('Other kitchen'));
@@ -851,7 +856,8 @@ test('blank or cancelled invoice selection never generates example prices; clear
  assert.equal(await p.locator('#invoicePhoto').getAttribute('accept'),'image/*,.heic,.heif');
  assert.equal(await p.locator('#invoicePDF').count(),0);
  await p.locator('#invoicePhoto').dispatchEvent('cancel');
- assert.match(await p.textContent('#photoStatus'),/No new file received.*No prices calculated/);
+ assert.match(await p.textContent('#photoStatus'),/No photo was attached.*Upload photo or Take photo.*Safari.*No prices calculated/);
+ assert.equal(await p.locator('#photoStatus').evaluate(el=>el.classList.contains('error')),false);
  await suggest(p);
  assert.match(await p.textContent('#photoStatus'),/No invoice text was received.*No prices calculated/);
  assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
@@ -910,11 +916,12 @@ test('one live camera capture waits for Submit, reads costs and releases the str
 });
 test('a failed re-extraction never leaves old draft pricing or permits staging',async t=>{
  const p=await setup(t);await p.click('#tabImport');
- await p.locator('#invoicePhoto').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
+ await p.locator('#invoicePhoto').setInputFiles({name:'valid.png',mimeType:'image/png',buffer:await sampleImage(p)});
  await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);await setInput(p,'#extractedText','Real item 10 lb 63.25');await suggest(p);
  assert.equal(await p.locator('#invoiceDrafts .list').count(),1);
+ await p.evaluate(()=>{const orig=window.InvoiceExtract;window.InvoiceExtract=Object.freeze({...orig,extract:async()=>{throw new Error('simulated OCR failure');}});});
  await p.locator('#extractInvoice').evaluate(el=>el.click());
- await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled&&/Extraction could not finish/.test(document.querySelector('#photoStatus').textContent));
  assert.match(await p.textContent('#photoStatus'),/Extraction could not finish.*No prices calculated/);
  assert.equal(await p.locator('#extractedText').inputValue(),'');
  assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
@@ -937,21 +944,32 @@ test('new recipe lines require an explicit ingredient and amount',async t=>{
 });
 test('phone shows camera and upload side by side and waits for Submit',async t=>{
  const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.reload();
- assert.equal(await p.locator('#importView button:visible').count(),2);
- const camera=await p.locator('#startInvoiceCamera').boundingBox();
+ // Lumen d7a314a keeps the native camera input visible even when live getUserMedia exists.
+ const liveOk=await p.evaluate(()=>!!navigator.mediaDevices?.getUserMedia);
+ assert.equal(await p.locator('#importView .photoActions > :visible').count(),liveOk?3:2);
+ const native=await p.locator('#nativeCameraPick').boundingBox();
  const upload=await p.locator('#uploadPhoto').boundingBox();
- assert.equal(camera.y,upload.y);assert.ok(upload.x>camera.x);
+ assert.equal(native.y,upload.y);assert.ok(upload.x>native.x);
  assert.ok(upload.x+upload.width<=390);
- assert.equal(await p.isVisible('#startInvoiceCamera'),true);
+ assert.equal(await p.locator('#invoiceCamera').getAttribute('capture'),'environment');
+ assert.notEqual(await p.locator('#invoiceCamera').evaluate(el=>getComputedStyle(el).display),'none');
+ if(liveOk){
+  const live=await p.locator('#startInvoiceCamera').boundingBox();
+  assert.ok(live.y+live.height<=native.y);
+  assert.match(await p.textContent('#startInvoiceCamera'),/Open live camera/);
+  assert.equal(await p.isVisible('#startInvoiceCamera'),true);
+ }
+ assert.notEqual(await p.locator('#invoicePhoto').evaluate(el=>getComputedStyle(el).display),'none');
  assert.equal(await p.isVisible('#tabInv'),false);
  assert.equal(await p.isVisible('#newProfile'),false);
- for(const id of ['invoicePhoto','invoiceCSV','extractedText','pendingCard','reviewSection','clearInvoice','extractInvoice','cancelExtraction']){
+ for(const id of ['invoiceCSV','extractedText','pendingCard','reviewSection','clearInvoice','extractInvoice','cancelExtraction']){
   assert.equal(await p.locator('#'+id).isVisible(),false,id);
  }
- assert.equal(await p.locator('#importView textarea,#importView input[type=file],#moreImport').count(),0);
+ assert.equal(await p.locator('#importView textarea,#moreImport').count(),0);
  const [picker]=await Promise.all([p.waitForEvent('filechooser'),p.click('#uploadPhoto')]);
  assert.equal(picker.isMultiple(),true);
  await picker.setFiles({name:'receipt.png',mimeType:'image/png',buffer:await sampleImage(p)});
+ await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled);
  await p.locator('#invoicePreview').evaluate(img=>img.decode());
  assert.equal(await p.inputValue('#extractedText'),'');
  assert.equal(await p.isEnabled('#extractInvoice'),true);
@@ -966,14 +984,11 @@ test('a failed or unreadable scan offers a retake without showing import tools',
  await p.setViewportSize({width:390,height:844});
  await p.reload();
  await p.locator('#invoicePhoto').setInputFiles({name:'bad.png',mimeType:'image/png',buffer:Buffer.from('invalid image')});
- await submitPhoto(p);
- await p.waitForFunction(()=>!document.querySelector('#extractInvoice').disabled,{},{timeout:60000});
- assert.match(await p.textContent('#photoStatus'),/No prices calculated/);
+ await p.waitForFunction(()=>/Unsupported or unreadable image.*No prices calculated/.test(document.querySelector('#photoStatus').textContent));
+ assert.equal(await p.isDisabled('#extractInvoice'),true);
  assert.equal(await p.isVisible('#extractedText'),false);
  assert.equal(await p.locator('#invoiceDrafts .list').count(),0);
  assert.equal(await p.isDisabled('#stageInvoice'),true);
-
- await p.click('#clearInvoice');
  const blank=Buffer.from(await p.evaluate(()=>{
   const c=document.createElement('canvas'); c.width=400; c.height=200;
   const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,400,200);
@@ -1046,7 +1061,10 @@ test('desktop Import tab offers PDF or CSV import; phone keeps the single camera
  assert.match(await p.textContent('#importInvoiceFile'),/Import PDF or CSV/);
  await p.setViewportSize({width:390,height:844});
  assert.equal(await p.isVisible('#desktopInvoiceImport'),false);
- assert.equal(await p.locator('#importView button:visible').count(),2);
+ const liveOk=await p.evaluate(()=>!!navigator.mediaDevices?.getUserMedia);
+ assert.equal(await p.locator('#importView .photoActions > :visible').count(),liveOk?3:2);
+ assert.equal(await p.isVisible('#nativeCameraPick'),true);
+ assert.equal(await p.isVisible('#uploadPhoto'),true);
  await p.setViewportSize({width:1280,height:800});
  const touch=await browser.newPage({viewport:{width:1024,height:768},hasTouch:true,isMobile:false});
  t.after(()=>touch.close());
@@ -1249,4 +1267,501 @@ test('Windows CRLF and BOM CSV files can be checked and approved',async t=>{
  await p.click('#viewIngredients');
  const list=await p.textContent('#invList');
  for(const name of ['Turkey breast','Cheddar cheese','Rolls','Butter'])assert.match(list,new RegExp(name),name);
+});
+
+test('P0 Item 2 & 5: WKWebView without getUserMedia shows directly tappable native camera + upload inputs in 390px bar, and cancelled picker gives actionable guidance without stuck status', async t => {
+ const context = await browser.newContext({
+  userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 ChatGPT',
+  viewport: { width: 390, height: 844 },
+  hasTouch: true,
+  isMobile: true
+ });
+ t.after(() => context.close());
+ const p = await context.newPage();
+ await p.addInitScript(() => { Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }); });
+ await p.goto(url);
+ // Phone opens directly to Scan invoice tab.
+ assert.equal(await p.locator('#importView .photoActions > :visible').count(), 2);
+ const camBox = await p.locator('#nativeCameraPick').boundingBox();
+ const upBox = await p.locator('#uploadPhoto').boundingBox();
+ assert.equal(camBox.y, upBox.y);
+ assert.ok(upBox.x > camBox.x && upBox.x + upBox.width <= 390);
+ assert.equal(await p.locator('#invoiceCamera').getAttribute('accept'), 'image/*');
+ assert.equal(await p.locator('#invoiceCamera').getAttribute('capture'), 'environment');
+ assert.notEqual(await p.locator('#invoiceCamera').evaluate(el => getComputedStyle(el).display), 'none');
+ assert.notEqual(await p.locator('#invoicePhoto').evaluate(el => getComputedStyle(el).display), 'none');
+
+ // Cancelled picker when empty -> actionable guidance, not stuck, not error, Submit stays disabled.
+ await p.locator('#invoicePhoto').dispatchEvent('cancel');
+ assert.match(await p.textContent('#photoStatus'), /No photo was attached.*Upload photo or Take photo.*Safari.*No prices calculated/);
+ assert.equal(await p.locator('#photoStatus').evaluate(el => el.classList.contains('error')), false);
+ assert.equal(await p.isDisabled('#extractInvoice'), true);
+
+ // Directly attach via native #invoiceCamera input -> preview shown, Submit enabled, cancel after selection keeps state.
+ const jpeg = await sampleImage(p, 'jpeg');
+ await p.locator('#invoiceCamera').setInputFiles({ name: 'image.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled);
+ await p.waitForFunction(() => document.querySelector('#invoicePreview').naturalWidth > 0);
+ assert.equal(await p.locator('#invoiceCamera').inputValue(), '');
+ await p.locator('#invoiceCamera').dispatchEvent('cancel');
+ assert.match(await p.textContent('#photoStatus'), /No new photo added.*Existing selection kept/);
+ assert.equal(await p.isDisabled('#extractInvoice'), false);
+ assert.equal(await p.locator('#invoicePreview').isVisible(), true);
+});
+
+test('P0 Item 1 & 4 adversarial: renamed .jpg, zero-byte, truncated JPEG, oversized photo, PDF header+garbage, double Submit, and cancel/reselect mid-processing all fail closed', async t => {
+ const p = await setup(t);
+ await ingredient(p, 'Verified Turkey', '50', '10', '100');
+ const savedBefore = await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active')));
+ await p.click('#tabImport');
+
+ const realJpeg = await sampleImage(p, 'jpeg');
+ const truncatedJpeg = realJpeg.subarray(0, Math.floor(realJpeg.length * 0.45));
+
+ // Attach verified photo first.
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'verified.jpg', mimeType: 'image/jpeg', buffer: realJpeg });
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled);
+
+ async function assertVerifiedIntact() {
+  assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+  assert.equal(await p.locator('#invoiceBreakdown').isVisible(), false);
+  assert.equal(await p.isDisabled('#stageInvoice'), true);
+  assert.equal(await p.locator('#photoStatus').evaluate(el => el.classList.contains('error')), true);
+  assert.match(await p.textContent('#invoiceSelection'), /1\. verified\.jpg/);
+  assert.equal(await p.isDisabled('#extractInvoice'), false);
+  assert.equal(await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active'))), savedBefore);
+ }
+
+ // Renamed .jpg, zero-byte, truncated JPEG, oversized (>24 MB)
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'fake.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not an image') });
+ await p.waitForFunction(() => /Unsupported or unreadable image.*Previous selection kept/.test(document.querySelector('#photoStatus').textContent));
+ await assertVerifiedIntact();
+
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'empty.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(0) });
+ await p.waitForFunction(() => /empty file.*Previous selection kept/i.test(document.querySelector('#photoStatus').textContent));
+ await assertVerifiedIntact();
+
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'trunc.jpg', mimeType: 'image/jpeg', buffer: truncatedJpeg });
+ await p.waitForFunction(() => /Truncated or incomplete JPEG.*Previous selection kept/i.test(document.querySelector('#photoStatus').textContent));
+ await assertVerifiedIntact();
+
+ await p.evaluate(() => {
+  const big = new File([new Uint8Array(16)], 'huge.jpg', { type: 'image/jpeg' });
+  Object.defineProperty(big, 'size', { value: 25 * 1024 * 1024 });
+  const input = document.querySelector('#invoicePhoto');
+  Object.defineProperty(input, 'files', { configurable: true, get: () => [big] });
+  input.dispatchEvent(new Event('change'));
+  delete input.files;
+ });
+ await p.waitForFunction(() => /under 24 MB.*Previous selection kept/i.test(document.querySelector('#photoStatus').textContent));
+ await assertVerifiedIntact();
+
+ // Item 4: PDF header with garbage after it fails truthfully (distinguishes PDF header from confirmed readability)
+ await p.locator('#desktopInvoiceFile').setInputFiles({ name: 'garbage.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nGARBAGE_NOT_READABLE') });
+ await p.waitForFunction(() => /has a PDF header, but could not be opened as a readable PDF/.test(document.querySelector('#desktopImportStatus').textContent));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active'))), savedBefore);
+
+ // Double Submit click + cancel/reselect mid-processing
+ await p.evaluate(() => {
+  window.__calls = 0; window.__aborts = 0; window.__res = [];
+  const orig = window.InvoiceExtract;
+  window.InvoiceExtract = Object.freeze({
+   ...orig,
+   extract: (files, opts = {}) => {
+    window.__calls++;
+    return new Promise((resolve, reject) => {
+     opts.signal?.addEventListener('abort', () => { window.__aborts++; reject(new DOMException('Extraction cancelled', 'AbortError')); }, { once: true });
+     window.__res.push(resolve);
+    });
+   }
+  });
+ });
+ await p.evaluate(() => { const b = document.querySelector('#extractInvoice'); b.click(); b.disabled = false; b.click(); });
+ assert.equal(await p.evaluate(() => window.__calls), 1);
+ await p.click('#cancelExtraction');
+ assert.equal(await p.evaluate(() => window.__aborts), 1);
+ await p.evaluate(() => window.__res[0]({ text: 'Stale item 10 lb 99.00', pages: 1, method: 'test' }));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+
+ // Select new photo mid-processing -> aborts in-flight scan cleanly
+ await p.click('#extractInvoice');
+ assert.equal(await p.evaluate(() => window.__calls), 2);
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'page2.jpg', mimeType: 'image/jpeg', buffer: realJpeg });
+ await p.waitForFunction(() => /2 file\(s\) ready/.test(document.querySelector('#invoiceSelection').textContent));
+ assert.equal(await p.evaluate(() => window.__aborts), 2);
+ await p.evaluate(() => window.__res[1]({ text: 'Stale item 2 10 lb 88.00', pages: 1, method: 'test' }));
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.evaluate(() => localStorage.getItem('lumen-v3-' + localStorage.getItem('lumen-v3-active'))), savedBefore);
+});
+
+test('P0 Item 6: demo data cannot enter a real workspace through invoice submission or workspace switching', async t => {
+ const p = await setup(t);
+ await ingredient(p, 'Real Olive Oil', '32', '1', '100');
+ const realBefore = await p.evaluate(() => localStorage.getItem('lumen-v3-default'));
+ await p.click('#tabImport');
+
+ // Trying to invoke #tryPackSample in a real workspace does nothing.
+ await p.locator('#tryPackSample').evaluate(el => el.click());
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.inputValue('#extractedText'), '');
+ assert.equal(await p.isDisabled('#stageInvoice'), true);
+
+ // Generate demo invoice rows inside Demo kitchen, then switch back to My Kitchen -> demo rows are wiped.
+ await p.click('#demoProfile');
+ await p.click('#tabImport');
+ await p.locator('#tryPackSample').evaluate(el => el.click());
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 3);
+ await p.selectOption('#profile', 'default');
+ await p.click('#tabImport');
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 0);
+ assert.equal(await p.inputValue('#extractedText'), '');
+ assert.equal(await p.isDisabled('#stageInvoice'), true);
+ assert.equal(await p.evaluate(() => localStorage.getItem('lumen-v3-default')), realBefore);
+});
+
+test('P0 Item 7: multi-line invoice extraction across PDF text and CSV verifies name, qty, unit, unit price, extended total and flags uncertain rows', async t => {
+ const p = await setup(t);
+ await p.click('#tabImport');
+ // 1. Multi-line PDF with standard unit+extended prices, explicit pack conversion, ambiguous case size, bad-math line, and fuel surcharge.
+ const pdfLines = [
+  'SYNTHETIC MULTI-LINE INVOICE',
+  'Turkey breast 10 lb 4.80 48.00',
+  'Cheddar cheese 2 cases 2 x 5 lb 21.00 42.00',
+  '000000000103 555003 2 CS 12 19.00 SAMPLE PEARS 2.33 15.1 10.75 21.50',
+  'Bad math bacon 10 lb 5.00 99.00',
+  'Fuel surcharge 1 each 4.50',
+  'SUBTOTAL 111.50'
+ ];
+ const pdfBuf = makePdf([
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  pdfStream(pdfLines.map((l,i)=>'BT /F1 12 Tf 40 '+(730-i*30)+' Td ('+l+') Tj ET').join('\n'))
+ ]);
+ await importDocument(p, 'multiline.pdf', 'application/pdf', pdfBuf);
+ assert.match(await p.textContent('#photoStatus'), /Confirmed readable PDF \(1 page\(s\), Selectable PDF text\)\. 3 items found/);
+ assert.equal(await draftChecks(p).count(), 3);
+ // All rows start unchecked; uncertain case row (SAMPLE PEARS) has blank qty/unit and warning, never guessed.
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+ assert.equal(await p.locator('#invoiceDraft-0-name').inputValue(), 'Turkey breast');
+ assert.equal(await p.locator('#invoiceDraft-0-qty').inputValue(), '10');
+ assert.equal(await p.locator('#invoiceDraft-0-unit').inputValue(), 'lb');
+ assert.equal(await p.locator('#invoiceDraft-0-price').inputValue(), '48');
+ assert.equal(await p.locator('#invoiceDraft-1-name').inputValue(), 'Cheddar cheese');
+ assert.equal(await p.locator('#invoiceDraft-1-qty').inputValue(), '20');
+ assert.equal(await p.locator('#invoiceDraft-1-price').inputValue(), '42');
+ assert.equal(await p.locator('#invoiceDraft-2-name').inputValue(), 'SAMPLE PEARS');
+ assert.equal(await p.locator('#invoiceDraft-2-qty').inputValue(), '');
+ assert.equal(await p.locator('#invoiceDraft-2-unit').inputValue(), '');
+ assert.equal(await p.locator('#invoiceDraft-2-price').inputValue(), '21.5');
+ // Bad-math line is in skipped details, never guessed into a row.
+ assert.match(await p.textContent('#skippedText'), /Bad math bacon/);
+
+ // 2. Multi-line CSV with fuel surcharge excluded and exact per-line fields.
+ const csv = 'name,price,quantity,unit,yield,barcode\nSmoked turkey,54.00,12,lb,90,\nFuel surcharge,4.50,1,each,100,\nBrioche buns,24.00,36,each,100,\n';
+ await importDocument(p, 'multiline.csv', 'text/csv', Buffer.from(csv));
+ assert.equal(await draftChecks(p).count(), 2);
+ assert.equal(await p.locator('#invoiceDraft-0-name').inputValue(), 'Smoked turkey');
+ assert.equal(await p.locator('#invoiceDraft-0-qty').inputValue(), '12');
+ assert.equal(await p.locator('#invoiceDraft-0-unit').inputValue(), 'lb');
+ assert.equal(await p.locator('#invoiceDraft-0-price').inputValue(), '54');
+ assert.equal(await p.locator('#invoiceDraft-1-name').inputValue(), 'Brioche buns');
+ assert.equal(await p.locator('#invoiceDraft-1-qty').inputValue(), '36');
+ assert.equal(await p.locator('#invoiceDraft-1-unit').inputValue(), 'each');
+ assert.equal(await p.locator('#invoiceDraft-1-price').inputValue(), '24');
+});
+
+test('declining a replacement keeps checked suggestions and the verified selection', async t => {
+ const p = await setup(t);
+ await p.click('#tabImport');
+ const jpeg = await sampleImage(p, 'jpeg');
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'verified.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled);
+ await p.click('#extractInvoice');
+ await p.waitForFunction(() => document.querySelectorAll('#invoiceDrafts .list').length > 0, null, { timeout: 120000 });
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ const checkedBefore = await p.locator('#invoiceDrafts input[type=checkbox]:checked').count();
+ assert.ok(checkedBefore >= 1);
+ const selectionBefore = await p.textContent('#invoiceSelection');
+ const statusBefore = await p.textContent('#photoStatus');
+ const draftsBefore = await p.locator('#invoiceDrafts .list').count();
+
+ let asked = '';
+ p.once('dialog', d => { asked = d.message(); return d.dismiss(); });
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'replacement.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+ await p.waitForTimeout(250);
+ assert.match(asked, /Replace checked suggestions with a new scan/);
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), draftsBefore);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), checkedBefore);
+ assert.equal(await p.textContent('#invoiceSelection'), selectionBefore);
+ assert.match(await p.textContent('#invoiceSelection'), /verified\.jpg/);
+ assert.equal(await p.textContent('#photoStatus'), statusBefore);
+ assert.equal(await p.isDisabled('#extractInvoice'), false);
+});
+
+
+async function syntheticDistributorImage(p, { degraded = false } = {}) {
+ const ITEMS = [
+  ['000000001001', '401001', '3', 'EA', '1',  '17.97', 'NORTHVALE ROMAINE HEARTS',     '5.99', '40.0', '3.50',  '10.50'],
+  ['000000001002', '401002', '2', 'CS', '15', '35.00', 'VALLEY RUSSET POTATO 15 LB',   '2.33', '38.6', '10.75', '21.50'],
+  ['000000001003', '401003', '2', 'CS', '12', '27.96', 'MEADOW BARTLETT PEARS',        '2.33', '23.1', '10.75', '21.50'],
+  ['000000001004', '401004', '4', 'EA', '1',  '23.96', 'HARBOR SWEET ONIONS',          '5.99', '37.4', '3.75',  '15.00'],
+  ['000000001005', '401005', '5', 'LB', '1',  '34.95', 'CRESTVIEW CHEDDAR BLOCK',      '6.99', '39.9', '4.20',  '21.00'],
+  ['000000001006', '401006', '2', 'CS', '24', '47.76', 'OAKRIDGE BRIOCHE ROLLS 24 CT', '1.99', '24.6', '18.00', '36.00'],
+  ['000000001007', '401007', '3', 'CS', '10', '69.90', 'PINECREST TURKEY BREAST 10 LB','2.33', '28.5', '16.65', '49.95'],
+  ['000000001008', '401008', '6', 'EA', '1',  '29.94', 'SUNRIDGE ROMA TOMATOES',       '4.99', '35.9', '3.20',  '19.20'],
+  ['000000001009', '401009', '1', 'CS', '6',  '32.94', 'RIVERBEND OLIVE OIL',          '5.49', '27.1', '24.00', '24.00'],
+  ['000000001010', '401010', '4', 'LB', '1',  '27.96', 'HILLTOP SMOKED BACON',         '6.99', '31.3', '4.80',  '19.20'],
+  ['000000001011', '401011', '2', 'EA', '1',  '15.98', 'CLEARBROOK HEAVY CREAM',       '7.99', '34.9', '5.20',  '10.40'],
+ ];
+ const FEES = [
+  ['000000009001', '900001', '1', 'EA', '1',  '.00',   'FUEL SURCHARGE',               '.00',  '.0',   '8.50',  '8.50'],
+  ['000000009002', '900002', '1', 'EA', '1',  '.00',   'DELIVERY FEE',                 '.00',  '.0',   '6.00',  '6.00'],
+ ];
+ return Buffer.from(await p.evaluate(({ ITEMS, FEES, degraded }) => {
+  const W = 2000, H = 1150;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = degraded ? '#f2f0ea' : '#ffffff'; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (degraded) {
+   ctx.translate(W / 2, H / 2); ctx.rotate(1.6 * Math.PI / 180); ctx.translate(-W / 2, -H / 2);
+   ctx.filter = 'blur(0.6px)';
+  }
+  ctx.fillStyle = degraded ? '#2e2e2e' : '#111111';
+  ctx.font = 'bold 28px Arial, sans-serif';
+  ctx.fillText('SYNTHETIC REGIONAL FOODS — INVOICE #88412', 40, 55);
+  const cols = [40, 260, 385, 455, 535, 615, 730, 1270, 1390, 1510, 1690];
+  const hdr = ['UPC', 'Item No.', 'Qty', 'Unit', 'Pack', 'ExtRet', 'Description', 'Retail', 'GP%', 'Unit Price', 'Extended Price'];
+  const y0 = 105, rowH = 56;
+  const allRows = [...ITEMS, ...FEES];
+  const tableH = (allRows.length + 1) * rowH;
+  ctx.strokeStyle = degraded ? '#555' : '#333'; ctx.lineWidth = 2;
+  ctx.strokeRect(30, y0 - 36, W - 60, tableH);
+  for (let r = 0; r <= allRows.length; r++) {
+   ctx.beginPath(); ctx.moveTo(30, y0 - 36 + r * rowH); ctx.lineTo(W - 30, y0 - 36 + r * rowH); ctx.stroke();
+  }
+  for (const x of cols.slice(1)) {
+   ctx.beginPath(); ctx.moveTo(x - 10, y0 - 36); ctx.lineTo(x - 10, y0 - 36 + tableH); ctx.stroke();
+  }
+  ctx.font = 'bold 22px Arial, sans-serif'; hdr.forEach((h, i) => ctx.fillText(h, cols[i], y0));
+  ctx.font = '23px Arial, sans-serif';
+  allRows.forEach((row, idx) => row.forEach((cell, i) => ctx.fillText(cell, cols[i], y0 + (idx + 1) * rowH)));
+  const yFoot = y0 + (allRows.length + 2) * rowH;
+  ctx.font = 'bold 24px Arial, sans-serif';
+  ctx.fillText('SUBTOTAL  248.25', 1480, yFoot);
+  ctx.fillText('ALLOWANCE  -5.00', 1480, yFoot + 38);
+  ctx.fillText('FINAL TOTAL  257.75', 1480, yFoot + 76);
+  ctx.restore();
+  if (degraded) {
+   const img = ctx.getImageData(0, 0, W, H);
+   for (let i = 0; i < img.data.length; i += 4) {
+    const n = ((i * 2654435761) & 31) - 16;
+    img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
+    img.data[i+1] = Math.max(0, Math.min(255, img.data[i+1] + n));
+    img.data[i+2] = Math.max(0, Math.min(255, img.data[i+2] + n));
+   }
+   ctx.putImageData(img, 0, 0);
+  }
+  return c.toDataURL('image/jpeg', degraded ? 0.78 : 0.94).split(',')[1];
+ }, { ITEMS, FEES, degraded }), 'base64');
+}
+
+async function syntheticSummaryImage(p) {
+ return Buffer.from(await p.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 1400; c.height = 500;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 1400, 500);
+  ctx.fillStyle = '#111111'; ctx.font = 'bold 34px Arial, sans-serif';
+  ctx.fillText('SYNTHETIC REGIONAL FOODS — SUMMARY PAGE', 40, 80);
+  ctx.font = '28px Arial, sans-serif';
+  ctx.fillText('TOTALS FOR: 11 PRODUCE & DAIRY  248.25', 40, 160);
+  ctx.fillText('Total Non-Taxable  248.25  248.25', 40, 220);
+  ctx.fillText('Total Taxable  14.50  14.50', 40, 280);
+  ctx.fillText('Final Totals  262.75  262.75  50.00  19.03', 40, 340);
+  return c.toDataURL('image/jpeg', 0.92).split(',')[1];
+ }), 'base64');
+}
+
+test('multi-column synthetic distributor invoice recovers all 11 products once alone and paired with a summary page, excluding fees and summary rows', { timeout: 180000 }, async t => {
+ const p = await setup(t); await p.click('#tabImport');
+ const itemImg = await syntheticDistributorImage(p, { degraded: false });
+ const summaryImg = await syntheticSummaryImage(p);
+ const expectedPrices = ['10.5', '21.5', '21.5', '15', '21', '36', '49.95', '19.2', '24', '19.2', '10.4'];
+
+ // 1. Item page alone
+ await p.locator('#invoicePhoto').setInputFiles([{ name: 'dist-items.jpg', mimeType: 'image/jpeg', buffer: itemImg }]);
+ await submitPhoto(p);
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 120000 });
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 11);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+ const soloPrices = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => document.querySelector('#invoiceDraft-' + i + '-price')?.value));
+ assert.deepEqual(soloPrices, expectedPrices);
+ const soloNames = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => document.querySelector('#invoiceDraft-' + i + '-name')?.value));
+ assert.ok(!soloNames.some(n => /FUEL|DELIVERY|ALLOWANCE|SUBTOTAL|TOTAL/i.test(n)), soloNames.join(', '));
+
+ // 2. Item page paired with summary page
+ await p.click('#clearInvoice');
+ await p.locator('#invoicePhoto').setInputFiles([
+  { name: 'dist-items.jpg', mimeType: 'image/jpeg', buffer: itemImg },
+  { name: 'dist-summary.jpg', mimeType: 'image/jpeg', buffer: summaryImg }
+ ]);
+ await submitPhoto(p);
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 120000 });
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 11);
+ const pairedPrices = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => document.querySelector('#invoiceDraft-' + i + '-price')?.value));
+ assert.deepEqual(pairedPrices, expectedPrices);
+
+ // 3. Approve a recovered item and verify it is searchable in Ingredients with exact unit & cost
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'), /added to Ingredients/);
+ await p.click('#tabInv');
+ await p.fill('#search', 'romaine');
+ const invText = await p.textContent('#invList');
+ assert.match(invText, /NORTHVALE ROMAINE HEARTS/);
+ assert.match(invText, /\$10\.50/);
+ assert.match(invText, /\$3\.50 \/ each/);
+});
+
+test('degraded and unresolved product lines surface in Needs review with source text and blank fields until completed and explicitly approved', async t => {
+ const p = await setup(t); await p.click('#tabImport');
+ const degradedText = [
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50 -',
+  '000000001008 401008 3 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20 B',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50 -',
+  'ALLOWANCE -5.00',
+  'SUBTOTAL 29.70',
+  'Total Non-Taxable 29.70 29.70'
+ ].join('\n');
+ await setInput(p, '#extractedText', degradedText);
+ await suggest(p);
+
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 1);
+ assert.equal(await p.isVisible('#needsReviewSection'), true);
+ assert.equal(await p.locator('#needsReviewList .list').count(), 1);
+ const reviewText = await p.textContent('#needsReviewList');
+ assert.match(reviewText, /SUNRIDGE ROMA TOMATOES/);
+ assert.match(reviewText, /Read from photo:.*000000001008/);
+ assert.equal(await p.inputValue('#needsReview-0-qty'), '');
+ assert.equal(await p.inputValue('#needsReview-0-unit'), '');
+ assert.equal(await p.inputValue('#needsReview-0-price'), '');
+ const revCheck = p.locator('#needsReviewList input[type=checkbox]');
+ assert.equal(await revCheck.isDisabled(), true);
+ assert.equal(await revCheck.isChecked(), false);
+ assert.equal(await p.isDisabled('#stageInvoice'), true);
+
+ // Inventory remains unchanged before explicit approval
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'), /No ingredients yet/);
+ await p.click('#tabImport');
+
+ // Complete the unresolved item, explicitly approve it, and confirm searchable unit & cost
+ await p.fill('#needsReview-0-qty', '6');
+ await p.selectOption('#needsReview-0-unit', 'each');
+ await p.fill('#needsReview-0-price', '19.20');
+ assert.equal(await revCheck.isDisabled(), false);
+ assert.equal(await revCheck.isChecked(), false);
+ await revCheck.check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'), /added to Ingredients/);
+ await p.click('#tabInv');
+ await p.fill('#search', 'roma tomatoes');
+ const savedText = await p.textContent('#invList');
+ assert.match(savedText, /SUNRIDGE ROMA TOMATOES/);
+ assert.match(savedText, /\$19\.20/);
+ assert.match(savedText, /\$3\.20 \/ each/);
+});
+
+
+test('distinct purchases sharing a name or UPC and exact-cent mismatches behave safely in the review UI', async t => {
+ const p = await setup(t); await p.click('#tabImport');
+ const text = [
+  '1 EA Green Tea 2.00 2.00',
+  '2 EA Green Tea 1.00 2.00',
+  '000000001001 401001 1 EA 1 5.99 OOLONG TEA 5.99 40.0 2.00 2.00',
+  '000000001002 401002 1 EA 1 5.99 OOLONG TEA 5.99 40.0 2.00 2.00',
+  'Mint 2 each 1.00 2.02',
+  'Ce re EO cee eee CE Ec 10.50'
+ ].join('\n');
+ await setInput(p, '#extractedText', text);
+ await suggest(p);
+
+ // All 4 distinct purchases preserved (total $8.00), none checked
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 4);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+ assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$8\.00/);
+
+ // Mint (2-cent mismatch) routes to Needs review with blank fields; garbled line excluded
+ assert.equal(await p.locator('#needsReviewList .list').count(), 1);
+ assert.match(await p.textContent('#needsReviewList'), /Mint/);
+ assert.equal(await p.inputValue('#needsReview-0-qty'), '');
+ assert.equal(await p.inputValue('#needsReview-0-price'), '');
+ assert.equal(await p.locator('#needsReviewList input[type=checkbox]').isDisabled(), true);
+});
+
+
+test('end-to-end pass reconciliation preserves distinct UPCs and surfaces damaged products in Needs correction without headers or fees', async t => {
+ const p = await setup(t); await p.click('#tabImport');
+
+ // 1. Lumen two-code repro in both pass orders through InvoiceExtract.reconcilePasses
+ const a = '111111111111 123456 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ const b = '222222222222 234567 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ for (const [r1, r2] of [[a, b], [b, a]]) {
+  const merged = await p.evaluate(({ r1, r2 }) => window.InvoiceExtract.reconcilePasses(r1, r2, window.InvoiceCore), { r1, r2 });
+  await setInput(p, '#extractedText', merged);
+  await suggest(p);
+  assert.equal(await p.locator('#invoiceDrafts .list').count(), 2);
+  assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$4\.00/);
+ }
+
+ // 2. Pass 1 damaged + Pass 2 partially fixed -> verified rows + Needs correction (no headers/fees)
+ const pass1 = [
+  'UPC Item No. Qty Unit Description Unit Price Extended Price',
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '0000000010?? 401002 2 C$ 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.5',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15 00',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+ const pass2 = [
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 2 CS 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.50',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15.0',
+  'DELIVERY FEE 6.00',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+ const merged2 = await p.evaluate(({ pass1, pass2 }) => window.InvoiceExtract.reconcilePasses(pass1, pass2, window.InvoiceCore), { pass1, pass2 });
+ await setInput(p, '#extractedText', merged2);
+ await suggest(p);
+
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 2);
+ assert.equal(await p.isVisible('#needsCorrectionSection'), true);
+ assert.equal(await p.locator('#needsCorrectionList .list').count(), 1);
+ const corrText = await p.textContent('#needsCorrectionList');
+ assert.match(corrText, /HARBOR SWEET ONIONS/);
+ assert.match(corrText, /Read from photo:.*000000001004/);
+ assert.ok(!/FUEL SURCHARGE|DELIVERY FEE|UPC Item No/i.test(corrText));
+ assert.equal(await p.inputValue('#needsCorrection-0-qty'), '');
+ assert.equal(await p.inputValue('#needsCorrection-0-unit'), '');
+ assert.equal(await p.inputValue('#needsCorrection-0-price'), '');
+ const corrCheck = p.locator('#needsCorrectionList input[type=checkbox]');
+ assert.equal(await corrCheck.isDisabled(), true);
+
+ // Complete correction item and explicitly approve into searchable Ingredients
+ await p.fill('#needsCorrection-0-qty', '4');
+ await p.selectOption('#needsCorrection-0-unit', 'each');
+ await p.fill('#needsCorrection-0-price', '15.00');
+ assert.equal(await corrCheck.isDisabled(), false);
+ await corrCheck.check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'), /added to Ingredients/);
+ await p.click('#tabInv');
+ await p.fill('#search', 'sweet onions');
+ const invText = await p.textContent('#invList');
+ assert.match(invText, /HARBOR SWEET ONIONS/);
+ assert.match(invText, /\$15\.00/);
+ assert.match(invText, /\$3\.75 \/ each/);
 });
