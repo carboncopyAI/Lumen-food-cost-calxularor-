@@ -1330,3 +1330,30 @@ test('plausible damaged product lines survive reconcilePasses into corrections w
  const allText=[...merged.rows,...merged.unresolved,...merged.corrections].map(x=>x.name+' '+x.source).join(' | ');
  assert.ok(!/FUEL SURCHARGE|DELIVERY FEE|UPC Item No|Ce re EO/i.test(allText),allText);
 });
+
+test('one selection checks complete rows only and saving leaves incomplete items intact',()=>{
+ const {ids,engine}=setup();
+ ids.get('extractedText').value='Mint 2 each 1.00 2.02\nCoffee 3 lb 9.00\nRice 2 lb 6.00';
+ ids.get('suggestInvoice').onclick();
+ assert.equal(ids.get('stageInvoice').disabled,true);
+ ids.get('selectComplete').onclick();
+ assert.equal(ids.get('quickSave').disabled,false);
+ assert.equal(engine.getInventory().length,0);
+ ids.get('stageInvoice').onclick();
+ assert.deepEqual(Array.from(engine.getInventory(),r=>r.name),['Coffee','Rice']);
+ assert.equal(ids.get('needsReviewList').children.length,1);
+ assert.equal(ids.get('quickSave').disabled,true);
+});
+
+test('department totals stay out, damaged pricing stays blank and case count is only an option',()=>{
+ const r=InvoiceCore.suggestions([
+  'Final Totale 20.00 30.00 50.00',
+  '42 PRODUCE 20.00 25.00 5.00 20.0 4',
+  '111111111111 123456 1 CS 12 48.00 GREEN TEA 12CT 4.00 35.3 30.00 . ‘e',
+  '222222222222 123457 2 CS 12 48.00 WATER BOTTLES 4.00 35.3 15.00 30.00'
+ ].join('\n'));
+ assert.equal(r.unresolved.length,1);assert.equal(r.unresolved[0].price,'');
+ assert.equal(r.corrections.length,0);assert.equal(r.rows.length,1);
+ assert.equal(r.rows[0].caseCountOption,24);
+ assert.equal(r.rows[0].qty,'');assert.equal(r.rows[0].unit,'');
+});
