@@ -1838,3 +1838,178 @@ test('at 390px batch select and save keep remaining review lines and persist onl
  const inv=await p.textContent('#invList');
  assert.match(inv,/Coffee/);assert.match(inv,/Rice/);assert.doesNotMatch(inv,/Mint|Sage/);
 });
+
+
+test('at 390px the $41.50 synthetic invoice shows 3 purchases, $4.00/lb case cost, zero extra prompts, and isolates a single damaged price without auto-save', async t => {
+ const p = await setup(t);
+ await p.setViewportSize({ width: 390, height: 844 });
+ await p.reload();
+ await p.locator('#importView').waitFor({ state: 'visible' });
+
+ const passText = [
+  'Item Qty Unit Pack Description Retail GP% Unit Price Extended',
+  '401001 3 EA 1 ROMAINE HEARTS 4.99 51.9 2.40 7.20',
+  '401002 1 CS 8x1LB CHICKEN BREAST 8X1LB 6.99 42.8 32.00 32.00',
+  '401003 2 EA 1 GREEN ONIONS 2.49 53.8 1.15 2.30',
+  '42 PRODUCE 41.50 55.00 13.50 24.5',
+  '1 EA Sales Tax NY 2.00 2.00',
+  '1 EA State Bottle Deposit 1.00 1.00',
+  'FUEL SURCHARGE 8.50',
+  'CASE ALLOWANCE -5.00',
+  'SUBTOTAL 41.50',
+  'PAYMENT TERMS: NET 30 · REMIT TO P.O. BOX 441 · TEL (555) 010-2020'
+ ].join('\n');
+
+ // Repeated OCR pass through reconcilePasses
+ const merged = await p.evaluate(txt => window.InvoiceExtract.reconcilePasses(txt, txt, window.InvoiceCore), passText);
+ await setInput(p, '#extractedText', merged);
+ await suggest(p);
+
+ // 3 purchases, $41.50 total, $4.00/lb for the case, zero extra prompts
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 3);
+ assert.equal(await p.locator('#needsReviewList .list').count(), 0);
+ assert.equal(await p.locator('#needsCorrectionList .list').count(), 0);
+ assert.equal(await p.isVisible('#exceptionsGroup'), false);
+ const draftText = await p.textContent('#invoiceDrafts');
+ assert.match(draftText, /\$4\.00 \/ lb/);
+ assert.match(draftText, /\$32\.00/);
+ assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$41\.50/);
+
+ // Select complete shows selected count and dollar amount before explicit save
+ await p.click('#selectComplete');
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 3);
+ assert.match(await p.textContent('#quickSave'), /3 · \$41\.50/);
+
+ // Damage one price: only that row needs attention, no automatic save, partial total labeled clearly
+ const damagedText = passText.replace('1.15 2.30', '1.15 2.3?');
+ const mergedDamaged = await p.evaluate(txt => window.InvoiceExtract.reconcilePasses(txt, txt, window.InvoiceCore), damagedText);
+ p.once('dialog', d => d.accept());
+ await setInput(p, '#extractedText', mergedDamaged);
+ await suggest(p);
+
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 2);
+ assert.equal(await p.locator('#needsReviewList .list, #needsCorrectionList .list').count(), 1);
+ assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$39\.20 \(partial — 1 line needs attention\)/);
+ // Damaged row pre-fills reliable qty/unit and leaves price blank
+ const excPrice = await p.evaluate(() => (document.querySelector('#needsReview-0-price') || document.querySelector('#needsCorrection-0-price'))?.value);
+ const excQty = await p.evaluate(() => (document.querySelector('#needsReview-0-qty') || document.querySelector('#needsCorrection-0-qty'))?.value);
+ const excUnit = await p.evaluate(() => (document.querySelector('#needsReview-0-unit') || document.querySelector('#needsCorrection-0-unit'))?.value);
+ assert.equal(excQty, '2');
+ assert.equal(excUnit, 'each');
+ assert.equal(excPrice, '');
+
+ // Inventory untouched before explicit save
+ await p.click('#selectComplete');
+ assert.match(await p.textContent('#quickSave'), /2 · \$39\.20/);
+ await p.click('#quickSave');
+ assert.equal(await p.locator('#needsReviewList .list, #needsCorrectionList .list').count(), 1);
+
+ // Reload and verify only approved purchases persisted and are searchable
+ await p.reload();
+ await p.setViewportSize({ width: 1200, height: 900 });
+ await p.click('#tabInv');
+ await p.fill('#search', 'chicken');
+ const inv = await p.textContent('#invList');
+ assert.match(inv, /CHICKEN BREAST/i);
+ assert.match(inv, /\$32\.00 for 8 lb/);
+ assert.match(inv, /\$0\.25 \/ oz/);
+ await p.fill('#search', 'green onions');
+ assert.doesNotMatch(await p.textContent('#invList'), /GREEN ONIONS/i);
+});
+
+test('rendered $41.50 synthetic invoice image runs through real pinned Tesseract OCR and tableTextFromWords', { timeout: 150000 }, async t => {
+ const p = await setup(t);
+ await p.click('#tabImport');
+ const imgBuf = Buffer.from(await p.evaluate(() => {
+  const W = 1900, H = 720;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#111111';
+  ctx.font = 'bold 26px Arial, sans-serif';
+  ctx.fillText('SYNTHETIC REGIONAL FOODS — TEL (555) 010-2020', 40, 50);
+  const cols = [40, 200, 300, 400, 540, 1080, 1220, 1360, 1560];
+  const hdr = ['Item', 'Qty', 'Unit', 'Pack', 'Description', 'Retail', 'GP%', 'Unit Price', 'Extended'];
+  const rows = [
+   ['401001', '3', 'EA', '1',     'ROMAINE HEARTS',      '4.99', '51.9', '2.40',  '7.20'],
+   ['401002', '1', 'CS', '8x1LB', 'CHICKEN BREAST 8X1LB','6.99', '42.8', '32.00', '32.00'],
+   ['401003', '2', 'EA', '1',     'GREEN ONIONS',        '2.49', '53.8', '1.15',  '2.30'],
+  ];
+  ctx.font = 'bold 22px Arial, sans-serif';
+  hdr.forEach((h, i) => ctx.fillText(h, cols[i], 120));
+  ctx.font = '24px Arial, sans-serif';
+  rows.forEach((r, idx) => r.forEach((cell, i) => ctx.fillText(cell, cols[i], 185 + idx * 62)));
+  ctx.font = 'bold 22px Arial, sans-serif';
+  ctx.fillText('42 PRODUCE 41.50 55.00 13.50 24.5', 40, 430);
+  ctx.fillText('SUBTOTAL 41.50', 1360, 490);
+  ctx.fillText('PAYMENT TERMS: NET 30 · REMIT TO P.O. BOX 441', 40, 560);
+  return c.toDataURL('image/jpeg', 0.94).split(',')[1];
+ }), 'base64');
+
+ await p.locator('#invoicePhoto').setInputFiles([{ name: 'three-item-4150.jpg', mimeType: 'image/jpeg', buffer: imgBuf }]);
+ await submitPhoto(p);
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 120000 });
+
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 3);
+ assert.equal(await p.locator('#needsReviewList .list').count(), 0);
+ assert.equal(await p.locator('#needsCorrectionList .list').count(), 0);
+ assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$41\.50/);
+ assert.match(await p.textContent('#invoiceDrafts'), /\$4\.00 \/ lb/);
+});
+
+test('at 390px contradictory OCR readings of one product stay one review item and Select complete does not approve it', { timeout: 120000 }, async t => {
+ for (const [text, boxed] of [['123456 1 CS 8x1LB Tea 24.00 24.00', '123456 1 CS 4x1LB Tea 24.00 24.00'], ['123456 1 CS 4x1LB Tea 24.00 24.00', '123456 1 CS 8x1LB Tea 24.00 24.00']]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await p.evaluate(({ text, boxed }) => {
+   const words = [];
+   boxed.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 70, y0: 20, x1: 75 + c * 70, y1: 34 } }));
+   window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text, words } }), terminate: async () => {} }) };
+  }, { text, boxed });
+  await p.locator('#invoicePhoto').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await sampleImage(p) });
+  await submitPhoto(p);
+  await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+  const drafts = await p.locator('#invoiceDrafts .list').count();
+  const review = await p.locator('#needsReviewList .list').count();
+  const corrections = await p.locator('#needsCorrectionList .list').count().catch(() => 0);
+  assert.equal(drafts + review + corrections, 1, text + ' items ' + drafts + '/' + review + '/' + corrections);
+  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+  const reviewText = (await p.inputValue('#extractedText')) + (await p.textContent('#invoiceDrafts')) + (await p.textContent('#needsReviewList')) + (await p.textContent('#needsCorrectionList').catch(() => ''));
+  assert.match(reviewText, /8x1LB/i);
+  assert.match(reviewText, /4x1LB/i);
+  if (await p.locator('#selectComplete').isEnabled()) await p.click('#selectComplete');
+  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+  assert.equal(await p.locator('#needsReviewList input[type=checkbox]:checked').count(), 0);
+ }
+});
+
+test('at 390px an explicit pack conflict in one OCR reading stays unconfirmed and Select complete still selects an unrelated clean product', { timeout: 120000 }, async t => {
+ const A = '123456 1 CS 8x1LB Tea 24.00 24.00', B = '123456 1 CS 4x1LB 8x1LB Tea 24.00 24.00', K = '2 EA Coffee 3.00 6.00';
+ for (const [text, boxed] of [[A, B], [B, A]]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await p.evaluate(({ text, boxed, K }) => {
+   const lines = [boxed, K], words = [];
+   lines.forEach((line, r) => line.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 70, y0: 20 + r * 30, x1: 75 + c * 70, y1: 34 + r * 30 } })));
+   window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text: [text, K].join('\n'), words } }), terminate: async () => {} }) };
+  }, { text, boxed, K });
+  await p.locator('#invoicePhoto').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await sampleImage(p) });
+  await submitPhoto(p);
+  await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+  const items = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => ({ name: document.querySelector('#invoiceDraft-' + i + '-name')?.value, qty: document.querySelector('#invoiceDraft-' + i + '-qty')?.value, checked: document.querySelector('#invoiceDrafts .list:nth-child(' + (i + 1) + ') input[type=checkbox]')?.checked })));
+  const review = await p.locator('#needsReviewList .list').count();
+  assert.equal(items.length + review, 2, JSON.stringify(items) + ' review ' + review);
+  assert.ok(items.every(x => !x.checked));
+  const shown = (await p.inputValue('#extractedText'));
+  assert.match(shown, /4x1LB/i, shown);
+  assert.match(shown, /8x1LB/i, shown);
+  assert.equal(await p.locator('#selectComplete').isEnabled(), true);
+  await p.click('#selectComplete');
+  const after = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => ({ name: document.querySelector('#invoiceDraft-' + i + '-name')?.value, checked: document.querySelector('#invoiceDrafts .list:nth-child(' + (i + 1) + ') input[type=checkbox]')?.checked })));
+  const coffee = after.filter(x => /coffee/i.test(x.name || ''));
+  assert.equal(coffee.length, 1, JSON.stringify(after));
+  assert.equal(coffee[0].checked, true, JSON.stringify(after));
+  assert.ok(after.filter(x => !/coffee/i.test(x.name || '')).every(x => !x.checked), JSON.stringify(after));
+  assert.equal(await p.locator('#needsReviewList input[type=checkbox]:checked').count(), 0);
+ }
+});

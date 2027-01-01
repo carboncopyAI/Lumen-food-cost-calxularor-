@@ -1499,3 +1499,215 @@ test('sales tax and bottle deposit charges never become ingredient suggestions o
   assert.equal(r.rows.length,1,line);
  }
 });
+
+
+test('tableTextFromWords locates the item table by row/column boxes, drops retail/margin and footer/contact noise, and parses the $41.50 invoice',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {tableTextFromWords,reconcilePasses}=extBox.window.InvoiceExtract;
+ assert.equal(typeof tableTextFromWords,'function');
+
+ const row=(y,cells)=>cells.map(([x,text])=>({text,bbox:{x0:x,y0:y,x1:x+text.length*10,y1:y+18}}));
+ const words=[
+  ...row(20,[[40,'SYNTHETIC'],[160,'FOODS'],[300,'TEL'],[350,'(555)'],[420,'010-2020']]),
+  ...row(45,[[40,'REMIT'],[110,'TO'],[150,'P.O.'],[200,'BOX'],[250,'441'],[320,'NET'],[365,'30']]),
+  ...row(90,[[40,'Item'],[140,'Qty'],[210,'Unit'],[280,'Pack'],[380,'Description'],[680,'Retail'],[770,'GP%'],[850,'Unit'],[905,'Price'],[990,'Extended']]),
+  ...row(130,[[40,'401001'],[140,'3'],[210,'EA'],[280,'1'],[380,'ROMAINE'],[470,'HEARTS'],[680,'4.99'],[770,'51.9'],[850,'2.40'],[990,'7.20']]),
+  ...row(170,[[40,'401002'],[140,'1'],[210,'CS'],[280,'8x1LB'],[380,'CHICKEN'],[470,'BREAST'],[550,'8X1LB'],[680,'6.99'],[770,'42.8'],[850,'32.00'],[990,'32.00']]),
+  ...row(210,[[40,'401003'],[140,'2'],[210,'EA'],[280,'1'],[380,'GREEN'],[450,'ONIONS'],[680,'2.49'],[770,'53.8'],[850,'1.15'],[990,'2.30']]),
+  ...row(260,[[40,'42'],[90,'PRODUCE'],[680,'41.50'],[770,'55.00'],[850,'13.50']]),
+  ...row(295,[[40,'SUBTOTAL'],[990,'41.50']]),
+  ...row(330,[[40,'PAYMENT'],[130,'TERMS:'],[210,'NET'],[255,'30'],[310,'billing@example.com']])
+ ];
+ const extracted=tableTextFromWords(words);
+ const merged=reconcilePasses(extracted,extracted,InvoiceCore);
+ const r=InvoiceCore.suggestions(merged);
+ assert.equal(r.rows.length,3);
+ assert.equal(r.unresolved.length,0);
+ assert.equal(r.corrections.length,0);
+ assert.equal(Number(r.rows.reduce((s,x)=>s+x.price,0).toFixed(2)),41.5);
+ const chicken=r.rows.find(x=>/CHICKEN/i.test(x.name));
+ assert.equal(chicken.qty,8);
+ assert.equal(chicken.unit,'lb');
+ assert.equal(chicken.billedQty,1);
+ assert.equal(chicken.billedUnit,'case');
+ assert.equal(chicken.price,32);
+ assert.equal(chicken.price/chicken.qty,4);
+});
+
+test('contact information, payment terms and allowances stay out of all ingredient lists while real products survive',()=>{
+ const noise=[
+  'TEL (555) 010-2020 12.00',
+  'REMIT TO P.O. BOX 441 NEW YORK, NY 10001 41.50',
+  'PAYMENT TERMS: NET 30 41.50',
+  'billing@example.com 41.50',
+  'CASE ALLOWANCE -5.00',
+  '1 EA Sales Tax NY 2.00 2.00',
+  '1 EA State Bottle Deposit 2.00 2.00',
+  '42 PRODUCE 41.50 55.00 13.50'
+ ].join('\n');
+ const r=InvoiceCore.suggestions(noise);
+ assert.equal(r.rows.length,0);
+ assert.equal(r.unresolved.length,0);
+ assert.equal(r.corrections.length,0);
+
+ for(const real of ['Total Yogurt 2 EA 3.00 6.00','Balance Bar 2 EA 3.00 6.00','Tax Forms 1 EA 3.00 3.00','Deposit Slip Paper 2 EA 3.00 6.00','Sterno Fuel 1 EA 3.50 3.50']){
+  assert.equal(InvoiceCore.suggestions(real).rows.length,1,real);
+ }
+});
+
+test('damaged final price with reliable qty and unit pre-fills qty and unit while leaving price blank and asking only for the missing total',()=>{
+ const r=InvoiceCore.suggestions('000000001003 401003 2 EA 1 4.98 GREEN ONIONS 2.49 53.8 1.15 2.3?');
+ const items=[...r.unresolved,...r.corrections];
+ assert.equal(items.length,1);
+ assert.equal(items[0].name,'GREEN ONIONS');
+ assert.equal(items[0].qty,2);
+ assert.equal(items[0].unit,'each');
+ assert.equal(items[0].price,'');
+ assert.equal(items[0].approved,false);
+ assert.match(items[0].warning,/total|price/i);
+});
+
+
+function syntheticOcrBox(lines){
+ const words=[];
+ lines.forEach((line,r)=>line.split(/\s+/).forEach((text,c)=>words.push({text,bbox:{x0:20+c*70,y0:20+r*30,x1:20+c*70+55,y1:20+r*30+14}})));
+ return {text:lines.join('\n'),words};
+}
+function syntheticExtractBox(lines){
+ const data=syntheticOcrBox(lines);
+ const canvas=()=>({width:1,height:1,getContext:()=>({fillStyle:'',fillRect(){},drawImage(){},getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4)})})});
+ const box={console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array,DOMException,createImageBitmap:async()=>({width:800,height:600,close(){}}),
+  document:{baseURI:'http://localhost/index.html',createElement:()=>canvas(),head:{append(){}}},
+  window:{InvoiceCore,Tesseract:{createWorker:async()=>({recognize:async()=>({data}),terminate:async()=>{}})}}};
+ require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8'),box);
+ return box.window.InvoiceExtract;
+}
+const syntheticPhoto=()=>({name:'synthetic-invoice.png',type:'image/png',size:1200,arrayBuffer:async()=>new ArrayBuffer(8),slice:()=>({arrayBuffer:async()=>new ArrayBuffer(4)})});
+
+test('department subtotals do not end the item table: readable and damaged lines after the boundary survive extraction once',async()=>{
+ for(const [after,expectPriced] of [['2 EA Coffee 6.00 12.00',true],['2 EA Coffee 6.00 12.xx',false]]){
+  const lines=['Qty Unit Description Price Extended','1 EA Apples 2.00 2.00','TOTALS FOR 04 FRUIT',after];
+  const X=syntheticExtractBox(lines);
+  const out=await X.extract([syntheticPhoto()]);
+  const r=InvoiceCore.suggestions(out.text);
+  const coffee=[...r.rows,...r.unresolved,...r.corrections].filter(x=>/coffee/i.test(x.name+' '+x.source));
+  assert.equal(r.rows.filter(x=>/apples/i.test(x.name)).length,1,after);
+  assert.equal(coffee.length,1,after+' -> '+JSON.stringify(out.text));
+  if(expectPriced){assert.equal(r.rows.filter(x=>/coffee/i.test(x.name)).length,1);assert.equal(coffee[0].price,12);}
+  else{assert.equal(r.rows.filter(x=>/coffee/i.test(x.name)).length,0);assert.equal(coffee[0].price,'');}
+ }
+ // A true invoice footer after the last product still ends the table.
+ const X=syntheticExtractBox(['Qty Unit Description Price Extended','1 EA Apples 2.00 2.00','SUBTOTAL 2.00','PAYMENT TERMS: NET 30 2.00']);
+ const r=InvoiceCore.suggestions((await X.extract([syntheticPhoto()])).text);
+ assert.equal(r.rows.length,1);
+ assert.equal(r.unresolved.length+r.corrections.length,0);
+});
+
+test('conflicting pack sizes keep the billed price, blank normalized quantity and unit, and are never batch ready',()=>{
+ for(const line of ['1 CS Tea 4 x 2 lb 3 x 1 lb 24.00 24.00','1 CS Tea 3 x 1 lb 4 x 2 lb 24.00 24.00','1 CS Tea 4/2 LB 3/1 LB 24.00 24.00']){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+  const row=r.rows[0];
+  assert.equal(row.price,24,line);
+  assert.equal(row.qty,'',line);
+  assert.equal(row.unit,'',line);
+  assert.match(row.warning,/Pack sizes conflict — confirm quantity/,line);
+  assert.equal(InvoiceCore.batchReady(row),false,line);
+  assert.equal(row.approved,false);
+ }
+ // Identical repeated packs are not a conflict.
+ const same=InvoiceCore.suggestions('1 CS Tea 4 x 2 lb 4 x 2 lb 24.00 24.00');
+ assert.equal(same.rows[0].qty,8);assert.equal(same.rows[0].unit,'lb');
+ // Single explicit pack happy path stays.
+ const single=InvoiceCore.suggestions('401002 1 CS 8x1LB CHICKEN BREAST 8X1LB 6.99 42.8 32.00 32.00');
+ assert.equal(single.rows[0].qty,8);assert.equal(single.rows[0].unit,'lb');
+ assert.equal(single.rows[0].price,32);assert.equal(InvoiceCore.batchReady(single.rows[0]),true);
+});
+
+function syntheticSplitBox(textLines, boxLines, retry){
+ const mkWords=lines=>{const words=[];lines.forEach((line,r)=>line.split(/\s+/).forEach((text,c)=>words.push({text,bbox:{x0:20+c*70,y0:20+r*30,x1:20+c*70+55,y1:20+r*30+14}})));return words;};
+ const data={text:textLines.join('\n'),words:mkWords(boxLines)};
+ if(retry)retry={text:retry.textLines.join('\n'),words:mkWords(retry.boxLines)};
+ const canvas=()=>({width:800,height:600,getContext:()=>({fillStyle:'',fillRect(){},drawImage(){},putImageData(){},getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4)})})});
+ const box={console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array,DOMException,createImageBitmap:async()=>({width:800,height:600,close(){}}),
+  document:{baseURI:'http://localhost/index.html',createElement:()=>canvas(),head:{append(){}}},
+  window:{InvoiceCore,Tesseract:{createWorker:async()=>{let calls=0;return {recognize:async()=>{calls++;const d=retry&&calls>1?retry:data;return {data:d};},terminate:async()=>{}};}}}};
+ require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8'),box);
+ return box.window.InvoiceExtract;
+}
+
+test('contradictory complete OCR readings of one product stay one review item with both sources and are never batch ready',async()=>{
+ for(const [text,boxed] of [['123456 1 CS 8x1LB Tea 24.00 24.00','123456 1 CS 4x1LB Tea 24.00 24.00'],['123456 1 CS 4x1LB Tea 24.00 24.00','123456 1 CS 8x1LB Tea 24.00 24.00']]){
+  const X=syntheticSplitBox([text],[boxed]);
+  const out=await X.extract([syntheticPhoto()]);
+  const r=InvoiceCore.suggestions(out.text);
+  const all=[...r.rows,...r.unresolved,...r.corrections].filter(x=>/tea/i.test(x.name+' '+x.source));
+  assert.equal(all.length,1,text+' / '+boxed+' -> '+JSON.stringify(out.text));
+  assert.equal(r.rows.filter(x=>InvoiceCore.batchReady(x)).length,0,JSON.stringify(out.text));
+  assert.match(all[0].source,/8x1LB/i,all[0].source);
+  assert.match(all[0].source,/4x1LB/i,all[0].source);
+ }
+ // Agreeing readings still merge into one batch-ready row.
+ const same=await syntheticSplitBox(['123456 1 CS 8x1LB Tea 24.00 24.00'],['123456 1 CS 8x1LB Tea 24.00 24.00']).extract([syntheticPhoto()]);
+ const rs=InvoiceCore.suggestions(same.text);
+ assert.equal(rs.rows.length,1,same.text);
+ assert.equal(rs.rows[0].qty,8);
+ assert.equal(InvoiceCore.batchReady(rs.rows[0]),true);
+});
+
+test('pack comparison uses one base per dimension and treats equivalent packs as agreeing',()=>{
+ for(const line of ['1 CS Tea 2 x 1 oz 2 x 1 g 24.00 24.00','1 CS Tea 2 x 1 g 2 x 1 oz 24.00 24.00','1 CS Tea 2 x 1 L 2 x 1 ml 24.00 24.00','1 CS Tea 2 x 1 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 1 lb 2 x 1 kg 24.00 24.00']){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+  assert.equal(r.rows[0].qty,'',line);
+  assert.equal(r.rows[0].unit,'',line);
+  assert.match(r.rows[0].warning,/Pack sizes conflict — confirm quantity/,line);
+  assert.equal(InvoiceCore.batchReady(r.rows[0]),false,line);
+ }
+ for(const line of ['1 CS Tea 2 x 1 L 2 x 1000 ml 24.00 24.00','1 CS Tea 2 x 1000 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 16 oz 2 x 1 lb 24.00 24.00']){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+  assert.notEqual(r.rows[0].qty,'',line);
+  assert.doesNotMatch(r.rows[0].warning||'',/Pack sizes conflict/,line);
+  assert.equal(InvoiceCore.batchReady(r.rows[0]),true,line);
+ }
+});
+
+test('an explicit pack conflict in one OCR reading survives reconciliation with a clean reading, in both orders',async()=>{
+ const A='123456 1 CS 8x1LB Tea 24.00 24.00', B='123456 1 CS 4x1LB 8x1LB Tea 24.00 24.00';
+ for(const [text,boxed] of [[A,B],[B,A]]){
+  const out=await syntheticSplitBox([text,'2 EA Coffee 3.00 6.00'],[boxed,'2 EA Coffee 3.00 6.00']).extract([syntheticPhoto()]);
+  const r=InvoiceCore.suggestions(out.text);
+  const tea=[...r.rows,...r.unresolved,...r.corrections].filter(x=>/tea/i.test(x.name+' '+x.source));
+  assert.equal(tea.length,1,text+' / '+boxed+' -> '+JSON.stringify(out.text));
+  assert.equal(r.rows.filter(x=>/tea/i.test(x.name)&&InvoiceCore.batchReady(x)).length,0,JSON.stringify(out.text));
+  assert.ok(tea.every(x=>!InvoiceCore.batchReady(x)));
+  assert.equal(tea[0].qty,'',JSON.stringify(tea[0]));
+  assert.equal(tea[0].unit,'');
+  assert.match(tea[0].source,/4x1LB/i,tea[0].source);
+  assert.match(tea[0].source,/8x1LB/i,tea[0].source);
+  const coffee=r.rows.filter(x=>/coffee/i.test(x.name));
+  assert.equal(coffee.length,1,JSON.stringify(out.text));
+  assert.equal(InvoiceCore.batchReady(coffee[0]),true);
+ }
+});
+test('an explicit pack conflict seen only in the retry pass survives reconciliation with a clean first pass',async()=>{
+ const H='Qty Unit Description Price Extended';
+ const A='123456 1 CS 8x1LB Tea 24.00 24.00', B='123456 1 CS 4x1LB 8x1LB Tea 24.00 24.00', K='2 EA Coffee 3.00 6.00';
+ const clean={textLines:[H,A,K],boxLines:[H,A,K]}, conflict={textLines:[H,B,K],boxLines:[H,B,K]};
+ const mixed={textLines:[H,A,K],boxLines:[H,B,K]};
+ for(const [first,retry] of [[clean,conflict],[conflict,clean],[clean,mixed],[mixed,clean]]){
+  const out=await syntheticSplitBox(first.textLines,first.boxLines,{textLines:retry.textLines,boxLines:retry.boxLines}).extract([syntheticPhoto()]);
+  const r=InvoiceCore.suggestions(out.text);
+  const tea=[...r.rows,...r.unresolved,...r.corrections].filter(x=>/tea/i.test(x.name+' '+x.source));
+  assert.equal(tea.length,1,JSON.stringify(out.text));
+  assert.ok(tea.every(x=>!InvoiceCore.batchReady(x)),JSON.stringify(out.text));
+  assert.equal(tea[0].qty,'',JSON.stringify(out.text));
+  assert.match(tea[0].source,/4x1LB/i,tea[0].source);
+  const coffee=r.rows.filter(x=>/coffee/i.test(x.name));
+  assert.equal(coffee.length,1,JSON.stringify(out.text));
+  assert.equal(InvoiceCore.batchReady(coffee[0]),true);
+ }
+});

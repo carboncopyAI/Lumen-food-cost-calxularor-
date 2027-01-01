@@ -118,6 +118,17 @@
     if(!words.some(w=>departmentWords.has(w)))return false;
     return words.every(w=>departmentWords.has(w)||['total','totals','totale','subtotal','section','dept','department'].includes(w));
   }
+  function isContactOrTermsLine(line){
+    const s=String(line||'').trim();
+    if(!s)return false;
+    if(/\S+@\S+\.\S+|\b(?:www\.|https?:\/\/)/i.test(s))return true;
+    if(/\b(?:tel|telephone|phone|ph|fax)\s*[:.#]?\s*\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/i.test(s)||/\(\d{3}\)\s*\d{3}[-.]\d{4}/.test(s))return true;
+    if(/\b(?:case\s+allowance|promo\s+allowance|billback|rebate)\b/i.test(s)||/^allowances?\b/i.test(s))return true;
+    if(looksLikePurchase(s))return false;
+    if(/\b(?:payment\s+terms?|terms\s*:|net\s+\d{1,3}\b|due\s+on\s+receipt|remit\s+to|make\s+checks?\s+payable|routing\s*#|account\s*#|past\s+due|late\s+fee|finance\s+charge)\b/i.test(s))return true;
+    if(/\b(?:p\.?\s*o\.?\s*box\s+\d+|suite\s+\d+)\b/i.test(s)||/,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/.test(s))return true;
+    return false;
+  }
   function isNonProductName(name){
     const s=String(name||'').trim();
     if(!/[A-Za-z]{2}/.test(s))return true;
@@ -198,7 +209,7 @@
   }
   function correctionCandidate(line,reason){
     const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
-    if(isHeaderLine(clean)||isInvoiceCharge(clean))return null;
+    if(isHeaderLine(clean)||isInvoiceCharge(clean)||isContactOrTermsLine(clean))return null;
     const upc=/^[^0-9]{0,5}(\d{10,14})\s+[=, ]*(\d{4,8})\b/.exec(clean);
     const productId=upc?(upc[1]+':'+upc[2]):'';
     return makeCorrection(line,extractDamagedName(line),reason,productId);
@@ -243,20 +254,70 @@
         if(lead){packCount=Number(lead[1]);name=lead[2];}
         name=name.replace(/\s+\$?\d*[.,]\d{2}(?:\s+\d*[.,]?\d+%?)?$/,'').trim();
       }
+    }
+    let explicitPack=null;
+    const packExpr=/(?:^|\s)(\d{1,4})\s*[x×]\s*(\d+(?:\.\d+)?)\s*(lb|lbs|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/i;
+    if(upcCodes){
+      const leadPack=/^(\d{1,4}\s*[x×]\s*\d+(?:\.\d+)?\s*(?:lb|lbs|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l))\s+(?:\$?\d*[.,]\d{2}\s+)?(.+)$/i.exec(name);
+      if(leadPack){
+        const pm=packExpr.exec(leadPack[1]);
+        if(pm)explicitPack={perCase:Number(pm[1]),size:Number(pm[2]),unit:pm[3].toUpperCase()==='CT'?'each':canonicalUnit(pm[3])};
+        name=leadPack[2].replace(/\s+\$?\d*[.,]\d{2}(?:\s+\d*[.,]?\d+%?)?$/,'').trim();
+      }
     }else if(itemCodes){
-      const lead=/^(\d{1,4})\s+(?:(?:CT|LB|LBS|KG|OZ|EA|PK|CS)\s+)?(.+)$/i.exec(name);
-      if(lead&&/[A-Za-z]{2}/.test(lead[2])){packCount=Number(lead[1]);name=lead[2];}
-      name=name.replace(/\s+\$?\d*[.,]\d{2}(?:\s+\d*[.,]?\d+%?)?$/,'').trim();
+      const leadPack=/^(\d{1,4}\s*[x×]\s*\d+(?:\.\d+)?\s*(?:lb|lbs|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l))\s+(.+)$/i.exec(name);
+      if(leadPack&&/[A-Za-z]{2}/.test(leadPack[2])){
+        const pm=packExpr.exec(leadPack[1]);
+        if(pm)explicitPack={perCase:Number(pm[1]),size:Number(pm[2]),unit:pm[3].toUpperCase()==='CT'?'each':canonicalUnit(pm[3])};
+        name=leadPack[2].replace(/\s+\$?\d*[.,]\d{2}(?:\s+\d*[.,]?\d+%?)?$/,'').trim();
+      }else{
+        const lead=/^(\d{1,4})\s+(?:(?:CT|LB|LBS|KG|OZ|EA|PK|CS)\s+)?(.+)$/i.exec(name);
+        if(lead&&/[A-Za-z]{2}/.test(lead[2])){packCount=Number(lead[1]);name=lead[2];}
+        name=name.replace(/\s+\$?\d*[.,]\d{2}(?:\s+\d*[.,]?\d+%?)?$/,'').trim();
+      }
+    }
+    if(!explicitPack&&(kind==='CS'||kind==='CASE')){
+      const pm=packExpr.exec(name);
+      if(pm)explicitPack={perCase:Number(pm[1]),size:Number(pm[2]),unit:pm[3].toUpperCase()==='CT'?'each':canonicalUnit(pm[3])};
+    }
+    // Collect every pack expression on the line (N x M unit, N/M unit, structured pack columns).
+    // If they disagree on the total normalized quantity, the billed cents cannot say which pack is right.
+    let packConflict=false;
+    {
+      const packAll=/(\d{1,4})\s*[x×\/]\s*(\d+(?:\.\d+)?)\s*(lbs?|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/gi;
+      const toBase=(n,u)=>{
+        const cu=u.toUpperCase()==='CT'?'each':canonicalUnit(u);
+        // One base per dimension: grams for weight, millilitres for volume, each for count.
+        const f={lb:453.59237,oz:28.349523125,kg:1000,g:1,each:1,gal:3785.411784,qt:946.352946,pt:473.176473,l:1000,ml:1}[String(cu).toLowerCase()];
+        return {dim:dimension(cu),base:f?n*f:n,known:!!f};
+      };
+      const seen=[];let unknownPack=false;
+      for(const m of String(line).matchAll(packAll)){
+        const per=Number(m[1]),size=Number(m[2]);
+        if(!(per>0)||!(size>0))continue;
+        const conv=toBase(per*size,m[3]);
+        if(!conv.known)unknownPack=true;
+        seen.push(conv);
+      }
+      if(unknownPack&&seen.length)packConflict=true;
+      else if(seen.length>1){
+        const first=seen[0];
+        packConflict=seen.some(s=>s.dim!==first.dim||Math.abs(s.base-first.base)>1e-6*Math.max(1,first.base));
+      }
     }
     name=cleanProductName(name);
     if(isNonProductName(name))return null;
     if(!pair||qty<=0){
       // Discard the damaged numeric tail only for naming, never for pricing.
-      if(upcCodes&&!pair)name=name.replace(/\s+(?:[+$]?\d+[.,]\d{1,2}|\+\d+)\s+.*$/,'').trim();
-      const u=makeUnresolved(line,name,'Unit price and extended total could not both be verified. Check the photo and enter exact amounts.',productId);
-      if(u)return {unresolved:u};
-      const c=makeCorrection(line,name,'Needs correction: broken or unreadable final price. Check original text against the photo.',productId);
-      if(c)return {correction:c};
+      if(!pair)name=cleanProductName(name.replace(/\s+(?:[+$]?\d+[.,]\d{1,2}|\+\d+)\s+.*$/,'').replace(/\s+\$?\d+[.,]\d{1,2}\s*$/,''));
+      const reliableUnit=(kind==='EA'||kind==='EACH'||kind==='LB'||kind==='LBS'||kind==='KG')?canonicalUnit(kind):'';
+      const hasReliableQtyUnit=qty>0&&!!reliableUnit;
+      const msg=hasReliableQtyUnit?'Price missing or unreadable — enter the line total from the photo.':'Unit price and extended total could not both be verified. Check the photo and enter exact amounts.';
+      const item=makeUnresolved(line,name,msg,productId)||makeCorrection(line,name,msg,productId);
+      if(item){
+        if(hasReliableQtyUnit){item.qty=qty;item.unit=reliableUnit;}
+        return item.needsCorrection?{correction:item}:{unresolved:item};
+      }
       return null;
     }
     const rate=Number(pair[2].replace(',','.')),price=Number(pair[3].replace(',','.'));
@@ -264,31 +325,44 @@
       const u=makeUnresolved(line,name,'Billed quantity × unit price does not match the printed total. Check the photo and enter exact amounts.',productId);
       return u?{unresolved:u}:null;
     }
-    const row={name,qty,billedQty:qty,unit:canonicalUnit(kind),price,yield:100,sku:'',productId,source:line,approved:false,
+    const isCase=kind==='CS'||kind==='CASE';
+    const row={name,qty,billedQty:qty,billedUnit:isCase?'case':canonicalUnit(kind),unit:canonicalUnit(kind),price,yield:100,sku:'',productId,source:line,approved:false,
       warning:'Check the item and the two prices against the photo.',printedRate:rate};
+    let code='cents';
     if(kind==='BA'||kind==='FA'||kind==='E4'||kind==='C5'||kind==='GS'){
       if(!hasCodes)return null;
-      row.unit='';row.warning='Unit unclear. Tap the item to confirm its unit.';
-    }else if(kind==='CS'||kind==='CASE'){
+      row.unit='';row.billedUnit='';row.warning='Unit unclear. Tap the item to confirm its unit.';code='unit-unclear';
+    }else if(isCase){
       const size=/(?:^|\s)(\d+)\s*(CT|LB|LBS|KG)$/i.exec(name);
-      if(size&&Number(size[1])===packCount&&packCount>0){
+      if(packConflict){
+        row.qty='';row.unit='';
+        row.warning='Pack sizes conflict — confirm quantity';
+        code='pack-conflict';
+      }else if(explicitPack&&Number.isSafeInteger(qty)&&Number.isSafeInteger(explicitPack.perCase)&&explicitPack.perCase>0&&explicitPack.size>0&&explicitPack.unit&&(dimension(explicitPack.unit)!=='count'||Number.isSafeInteger(explicitPack.size))){
+        const totalQty=Number((qty*explicitPack.perCase*explicitPack.size).toPrecision(12));
+        row.qty=totalQty;row.unit=explicitPack.unit;
+        row.packSize=explicitPack.perCase+' × '+explicitPack.size+' '+explicitPack.unit;
+        row.warning='Check the item and the two prices against the photo.';
+        code='cents';
+      }else if(size&&Number(size[1])===packCount&&packCount>0){
         row.qty=qty*packCount;row.unit=size[2].toUpperCase()==='CT'?'each':canonicalUnit(size[2]);
         row.packSize=packCount+' '+size[2].toUpperCase();
         row.warning='Check the case size before saving.';
+        code='case-size';
       }else{
         row.qty='';row.unit='';
         if(upcCodes&&Number.isSafeInteger(packCount)&&packCount>1&&packCount<=1000&&
            Number.isSafeInteger(qty)&&qty>0&&qty*packCount<=100000)row.caseCountOption=qty*packCount;
         row.warning=qty+' case(s). Tap the item to enter total weight or count and unit.';
+        code='case-open';
       }
     }
-    const code=!row.unit?(kind==='CS'||kind==='CASE'?'case-open':'unit-unclear'):(kind==='CS'||kind==='CASE'?'case-size':'cents');
     stampVerification(row,code,true);
     return {row};
   }
   function unresolvedCandidate(line,reason){
     const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
-    if(isHeaderLine(clean)||isInvoiceCharge(clean))return null;
+    if(isHeaderLine(clean)||isInvoiceCharge(clean)||isContactOrTermsLine(clean))return null;
     let guess=clean
       .replace(/^[^A-Za-z]*(?:\d{4,14}\s+)+/,'')
       .replace(/^(?:\d{1,5}(?:\.\d{1,4})?\s+)?(?:EA|EACH|CS|CASE|LB|LBS|KG|OZ|PK|BX|CT)\s+/i,'')
@@ -355,7 +429,13 @@
       if(/^CONFLICT\s*\|\s*/i.test(line)){
         const parts=line.replace(/^CONFLICT\s*\|\s*/i,'').split(/\s*\|\|\s*/);
         const first=parts[0]||line;
-        const u=unresolvedCandidate(first,'Conflicting OCR readings between passes. Check the photo and enter exact amounts.');
+        let u=unresolvedCandidate(first,'Conflicting OCR readings between passes. Check the photo and enter exact amounts.');
+        if(!u){
+          // A short name beside a pack expression ("8x1LB Tea") can fail the name check; retry without the pack tokens.
+          const noPack=first.replace(/\b\d{1,4}\s*[x×\/]\s*\d+(?:\.\d+)?\s*(?:lbs?|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/gi,' ').replace(/\s+/g,' ').trim();
+          u=unresolvedCandidate(noPack,'Conflicting OCR readings between passes. Check the photo and enter exact amounts.');
+        }
+        if(u)u.source=parts.join(' / ');
         if(u){u.source=parts.join(' / ');unresolved.push(u);}
         skipped.push(line);
         continue;
@@ -369,6 +449,7 @@
       // financial columns, without a purchase unit or supplier identifier.
       if(/^[^a-z0-9]*final\s+totale?\b/i.test(line)||/^\d{1,3}\s+tots?\s+for\b/i.test(line))continue;
       if(isDepartmentTotal(line))continue;
+      if(isContactOrTermsLine(line))continue;
       if(isHeaderLine(line))continue;
       if(isInvoiceCharge(line))continue;
       if(isTaxOrDepositCharge(line.replace(/\s+\$?\d+(?:[.,]\d+)?(?:\s+\$?\d+(?:[.,]\d+)?)*\s*$/,'')))continue;
