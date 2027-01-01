@@ -1176,3 +1176,89 @@ test('duplicate product rows across overlapping pages or passes are deduplicated
   ['SUNRIDGE ROMA TOMATOES',6,19.2]
  ]);
 });
+
+
+test('distinct purchases sharing a name or total are never silently dropped, including distinct UPC codes',()=>{
+ const sameNameDiffTerms=InvoiceCore.suggestions('1 EA Green Tea 2.00 2.00\n2 EA Green Tea 1.00 2.00');
+ assert.equal(sameNameDiffTerms.rows.length,2);
+ assert.deepEqual(sameNameDiffTerms.rows.map(r=>[r.name,r.qty,r.printedRate,r.price]),[
+  ['Green Tea',1,2,2],
+  ['Green Tea',2,1,2]
+ ]);
+ assert.equal(sameNameDiffTerms.rows.reduce((s,r)=>s+r.price,0),4);
+
+ const distinctCodes=InvoiceCore.suggestions([
+  '000000001001 401001 1 EA 1 5.99 GREEN TEA 5.99 40.0 2.00 2.00',
+  '000000001002 401002 1 EA 1 5.99 GREEN TEA 5.99 40.0 2.00 2.00'
+ ].join('\n'));
+ assert.equal(distinctCodes.rows.length,2);
+ assert.equal(distinctCodes.rows.reduce((s,r)=>s+r.price,0),4);
+});
+
+test('exact-cent verification applies consistently to name-first and pack branches; mismatches route to review with blank fields',()=>{
+ const nameFirst=InvoiceCore.suggestions('Mint 2 each 1.00 2.02');
+ assert.equal(nameFirst.rows.length,0);
+ assert.equal(nameFirst.unresolved.length,1);
+ assert.equal(nameFirst.unresolved[0].qty,'');
+ assert.equal(nameFirst.unresolved[0].unit,'');
+ assert.equal(nameFirst.unresolved[0].price,'');
+ assert.equal(nameFirst.unresolved[0].approved,false);
+ assert.equal(nameFirst.unresolved[0].needsReview,true);
+ assert.match(nameFirst.unresolved[0].warning,/does not match|verified|total/i);
+
+ const packMismatch=InvoiceCore.suggestions('Turkey breast 2 cases 2 x 5 lb 10.00 20.02');
+ assert.equal(packMismatch.rows.length,0);
+ assert.equal(packMismatch.unresolved.length,1);
+ assert.equal(packMismatch.unresolved[0].qty,'');
+ assert.equal(packMismatch.unresolved[0].price,'');
+});
+
+test('garbled symbol-heavy non-product OCR lines are excluded from Needs review',()=>{
+ const garbled=[
+  'Ce re EO cee eee CE Ec CN 10.50',
+  '||| === ### --- 12.00',
+  'a b c d e 4.99',
+  '000000001008 401008 3 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(garbled);
+ assert.equal(x.rows.length,0);
+ assert.equal(x.unresolved.length,1);
+ assert.match(x.unresolved[0].name,/SUNRIDGE ROMA TOMATOES/);
+});
+
+test('OCR pass reconciliation prefers verified readings over unresolved ones, preserves separate purchases sharing a name, and flags conflicts',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {reconcilePasses}=extBox.window.InvoiceExtract;
+ assert.equal(typeof reconcilePasses,'function');
+
+ // 1. Damaged primary reading + valid secondary reading -> verified reading wins
+ const pass1=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 3 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const pass2=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 6 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const merged1=InvoiceCore.suggestions(reconcilePasses(pass1,pass2,InvoiceCore));
+ assert.equal(merged1.rows.length,2);
+ assert.equal(merged1.unresolved.length,0);
+ assert.deepEqual(merged1.rows.map(r=>[r.name,r.qty,r.price]),[
+  ['NORTHVALE ROMAINE HEARTS',3,10.5],
+  ['SUNRIDGE ROMA TOMATOES',6,19.2]
+ ]);
+
+ // 2. Separate purchases sharing a name survive reconciliation intact
+ const sep='1 EA Green Tea 2.00 2.00\n2 EA Green Tea 1.00 2.00';
+ const merged2=InvoiceCore.suggestions(reconcilePasses(sep,sep,InvoiceCore));
+ assert.equal(merged2.rows.length,2);
+ assert.equal(merged2.rows.reduce((s,r)=>s+r.price,0),4);
+
+ // 3. Conflicting verified readings for the same product code are flagged, never silently dropped
+ const conf1='000000001005 401005 5 LB 1 34.95 CRESTVIEW CHEDDAR BLOCK 6.99 39.9 4.20 21.00';
+ const conf2='000000001005 401005 4 LB 1 34.95 CRESTVIEW CHEDDAR BLOCK 6.99 39.9 4.20 16.80';
+ const merged3=InvoiceCore.suggestions(reconcilePasses(conf1,conf2,InvoiceCore));
+ assert.ok(merged3.rows.length===0&&merged3.unresolved.length>=1||merged3.rows.some(r=>/conflict|verify/i.test(r.warning)));
+});

@@ -193,6 +193,79 @@
     target.drawImage(canvas,0,0,zoom.width,zoom.height);
     return zoom;
   }
+  // Reconcile two OCR passes of the same page.
+  // Prefers verified readings over unresolved readings, preserves distinct purchases sharing a name,
+  // and flags conflicting verified readings of the same product identifier.
+  function reconcilePasses(raw,alternate,parser){
+    if(!parser)return alternate||raw||'';
+    const p1=parser.suggestions(raw||''),p2=parser.suggestions(alternate||'');
+    const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+    const words=s=>new Set(norm(s).split(' ').filter(w=>w.length>=2));
+    const prices=s=>(String(s||'').match(/\d+[.,]\d{2}/g)||[]).map(t=>Number(t.replace(',','.')).toFixed(2));
+    const normLine=s=>String(s||'').replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim().replace(/(\d+[.,]\d{2})\s*(?:[;:.,\]\}\)\*#|\-_~=]+|\b[A-Za-z]{1,2}\b)+\s*$/,'$1').toLowerCase();
+    const toEntries=p=>[
+      ...p.rows.map(item=>({kind:'row',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)})),
+      ...(p.unresolved||[]).map(item=>({kind:'unresolved',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)}))
+    ];
+    const e1=toEntries(p1),e2=toEntries(p2),used2=new Set(),outLines=[];
+    function jaccard(a,b){
+      if(!a.size||!b.size)return 0;
+      let hit=0;for(const x of a)if(b.has(x))hit++;
+      return hit/(a.size+b.size-hit);
+    }
+    function findMatch(a){
+      // 1. Exact product identifier (UPC+item or item code)
+      if(a.pid){
+        const idx=e2.findIndex((b,i)=>!used2.has(i)&&b.pid===a.pid);
+        if(idx>=0)return idx;
+      }
+      // 2. Exact normalized full line
+      let idx=e2.findIndex((b,i)=>!used2.has(i)&&b.fullK===a.fullK);
+      if(idx>=0)return idx;
+      // 3. Same verified purchase terms (name + qty + unit + price)
+      if(a.kind==='row'){
+        idx=e2.findIndex((b,i)=>!used2.has(i)&&b.kind==='row'&&b.nameK===a.nameK&&
+          String(b.item.qty)===String(a.item.qty)&&b.item.unit===a.item.unit&&
+          Number(b.item.price)===Number(a.item.price)&&Number(b.item.printedRate||0)===Number(a.item.printedRate||0));
+        if(idx>=0)return idx;
+      }
+      // 4. Verified vs unresolved of the same row (high name similarity + shared price token, no conflicting pids)
+      idx=e2.findIndex((b,i)=>{
+        if(used2.has(i)||b.kind===a.kind)return false;
+        if(a.pid&&b.pid&&a.pid!==b.pid)return false;
+        const sameName=a.nameK&&b.nameK&&(a.nameK===b.nameK||jaccard(a.w,b.w)>=0.6);
+        const sharedPrice=a.prices.some(p=>b.prices.includes(p));
+        return sameName&&sharedPrice;
+      });
+      return idx;
+    }
+    for(const a of e1){
+      const j=findMatch(a);
+      if(j<0){outLines.push(a.item.source);continue;}
+      used2.add(j);
+      const b=e2[j];
+      if(a.kind==='row'&&b.kind==='unresolved'){outLines.push(a.item.source);}
+      else if(a.kind==='unresolved'&&b.kind==='row'){outLines.push(b.item.source);}
+      else if(a.kind==='row'&&b.kind==='row'){
+        const sameTerms=String(a.item.qty)===String(b.item.qty)&&a.item.unit===b.item.unit&&Number(a.item.price)===Number(b.item.price);
+        if(sameTerms){
+          outLines.push(parser.valid(b.item)&&!parser.valid(a.item)?b.item.source:a.item.source);
+        }else if(a.pid&&b.pid&&a.pid===b.pid){
+          // Conflicting verified readings for the same product code on the same page: never silently trust either.
+          outLines.push('CONFLICT | '+a.item.source+' || '+b.item.source);
+        }else{
+          outLines.push(a.item.source,b.item.source);
+        }
+      }else{
+        outLines.push(b.item.source.length>=a.item.source.length?b.item.source:a.item.source);
+      }
+    }
+    e2.forEach((b,i)=>{if(!used2.has(i))outLines.push(b.item.source);});
+    // Preserve non-product metadata lines (subtotal, totals-page markers) from the stronger pass.
+    const metaSource=(p2.rows.length>=p1.rows.length?(alternate||raw):(raw||alternate))||'';
+    const metaLines=metaSource.split(/\r?\n/).map(l=>l.trim()).filter(l=>/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totals?|total\s+non[\s-]*taxable|total\s+taxable|totals\s+for)\b/i.test(l));
+    return [...outLines,...metaLines].join('\n');
+  }
   async function extract(input,{signal,onProgress=()=>{}}={}) {
     const files=validateSelection(input);
     let photoLabel='';
@@ -227,30 +300,8 @@
       try{zoom=prepareTable(canvas);}catch{check(signal);return raw;}
       try{
         const retry=await worker.recognize(zoom,{tessedit_pageseg_mode:'6'});check(signal);
-        const alternate=retry.data.text||'',parsed=parser.suggestions(alternate);
-        const parsedUnresolved=parsed.unresolved?parsed.unresolved.length:0;
-        const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-        // Pick the stronger pass as primary, then merge unique product lines from the other pass.
-        const useAlt=parsed.rows.length>initial.rows.length||
-          (parsed.rows.length===initial.rows.length&&parsedUnresolved>initialUnresolved)||
-          (parsed.rows.length===initial.rows.length&&parsedUnresolved===initialUnresolved&&alternate.trim().length>raw.trim().length&&parsed.rows.length+parsedUnresolved>0);
-        const primaryText=useAlt?alternate:raw;
-        const primaryParsed=useAlt?parsed:initial;
-        const secondaryParsed=useAlt?initial:parsed;
-        const covered=new Set([
-          ...primaryParsed.rows.map(r=>norm(r.name)),
-          ...(primaryParsed.unresolved||[]).map(u=>norm(u.name))
-        ].filter(Boolean));
-        const extra=[];
-        for(const r of secondaryParsed.rows){
-          const k=norm(r.name);
-          if(k&&!covered.has(k)&&r.source){covered.add(k);extra.push(r.source);}
-        }
-        for(const u of (secondaryParsed.unresolved||[])){
-          const k=norm(u.name);
-          if(k&&!covered.has(k)&&u.source){covered.add(k);extra.push(u.source);}
-        }
-        return extra.length?(primaryText.trimEnd()+'\n'+extra.join('\n')):primaryText;
+        const alternate=retry.data.text||'';
+        return reconcilePasses(raw,alternate,parser);
       }finally{zoom.width=zoom.height=1;}
     }
     try{
@@ -333,5 +384,5 @@
       if(loadingTask)try{await loadingTask.destroy();}catch{}
     }
   }
-  window.InvoiceExtract=Object.freeze({extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,extractPdf});
+  window.InvoiceExtract=Object.freeze({extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,reconcilePasses,extractPdf});
 })();

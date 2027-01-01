@@ -1674,3 +1674,30 @@ test('degraded and unresolved product lines surface in Needs review with source 
  assert.match(savedText, /\$19\.20/);
  assert.match(savedText, /\$3\.20 \/ each/);
 });
+
+
+test('distinct purchases sharing a name or UPC and exact-cent mismatches behave safely in the review UI', async t => {
+ const p = await setup(t); await p.click('#tabImport');
+ const text = [
+  '1 EA Green Tea 2.00 2.00',
+  '2 EA Green Tea 1.00 2.00',
+  '000000001001 401001 1 EA 1 5.99 OOLONG TEA 5.99 40.0 2.00 2.00',
+  '000000001002 401002 1 EA 1 5.99 OOLONG TEA 5.99 40.0 2.00 2.00',
+  'Mint 2 each 1.00 2.02',
+  'Ce re EO cee eee CE Ec 10.50'
+ ].join('\n');
+ await setInput(p, '#extractedText', text);
+ await suggest(p);
+
+ // All 4 distinct purchases preserved (total $8.00), none checked
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 4);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+ assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$8\.00/);
+
+ // Mint (2-cent mismatch) routes to Needs review with blank fields; garbled line excluded
+ assert.equal(await p.locator('#needsReviewList .list').count(), 1);
+ assert.match(await p.textContent('#needsReviewList'), /Mint/);
+ assert.equal(await p.inputValue('#needsReview-0-qty'), '');
+ assert.equal(await p.inputValue('#needsReview-0-price'), '');
+ assert.equal(await p.locator('#needsReviewList input[type=checkbox]').isDisabled(), true);
+});
