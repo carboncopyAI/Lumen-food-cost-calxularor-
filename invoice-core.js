@@ -280,6 +280,27 @@
       const pm=packExpr.exec(name);
       if(pm)explicitPack={perCase:Number(pm[1]),size:Number(pm[2]),unit:pm[3].toUpperCase()==='CT'?'each':canonicalUnit(pm[3])};
     }
+    // Collect every pack expression on the line (N x M unit, N/M unit, structured pack columns).
+    // If they disagree on the total normalized quantity, the billed cents cannot say which pack is right.
+    let packConflict=false;
+    {
+      const packAll=/(\d{1,4})\s*[x×\/]\s*(\d+(?:\.\d+)?)\s*(lbs?|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/gi;
+      const toBase=(n,u)=>{
+        const cu=u.toUpperCase()==='CT'?'each':canonicalUnit(u);
+        const f={lb:16,oz:1,kg:1000,g:1,each:1,gal:128,qt:32,pt:16,l:1000,ml:1}[cu];
+        return {dim:dimension(cu),base:f?n*f:n};
+      };
+      const seen=[];
+      for(const m of String(line).matchAll(packAll)){
+        const per=Number(m[1]),size=Number(m[2]);
+        if(!(per>0)||!(size>0))continue;
+        seen.push(toBase(per*size,m[3]));
+      }
+      if(seen.length>1){
+        const first=seen[0];
+        packConflict=seen.some(s=>s.dim!==first.dim||Math.abs(s.base-first.base)>1e-6*Math.max(1,first.base));
+      }
+    }
     name=cleanProductName(name);
     if(isNonProductName(name))return null;
     if(!pair||qty<=0){
@@ -309,7 +330,11 @@
       row.unit='';row.billedUnit='';row.warning='Unit unclear. Tap the item to confirm its unit.';code='unit-unclear';
     }else if(isCase){
       const size=/(?:^|\s)(\d+)\s*(CT|LB|LBS|KG)$/i.exec(name);
-      if(explicitPack&&Number.isSafeInteger(qty)&&Number.isSafeInteger(explicitPack.perCase)&&explicitPack.perCase>0&&explicitPack.size>0&&explicitPack.unit&&(dimension(explicitPack.unit)!=='count'||Number.isSafeInteger(explicitPack.size))){
+      if(packConflict){
+        row.qty='';row.unit='';
+        row.warning='Pack sizes conflict — confirm quantity';
+        code='pack-conflict';
+      }else if(explicitPack&&Number.isSafeInteger(qty)&&Number.isSafeInteger(explicitPack.perCase)&&explicitPack.perCase>0&&explicitPack.size>0&&explicitPack.unit&&(dimension(explicitPack.unit)!=='count'||Number.isSafeInteger(explicitPack.size))){
         const totalQty=Number((qty*explicitPack.perCase*explicitPack.size).toPrecision(12));
         row.qty=totalQty;row.unit=explicitPack.unit;
         row.packSize=explicitPack.perCase+' × '+explicitPack.size+' '+explicitPack.unit;

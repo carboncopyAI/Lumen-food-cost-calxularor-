@@ -254,22 +254,33 @@
       }
     }
 
-    const footerStartRe=/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totale?s?|total\s+non[\s-]*taxable|total\s+taxable|totals\s+for|payment\s+terms?|terms\s*:|remit\s+to|thank\s+you|tel\b|phone\b|fax\b)/i;
+    // Intermediate department/section totals are skipped as single lines and never end the table.
+    const intermediateRe=/^(?:totals\s+for\b|(?:dept|department|section)\s+(?:sub\s*)?totals?\b|(?:sub\s*)?totals?\s+(?:for\s+)?(?:dept|department|section)\b)/i;
+    // A true invoice footer (invoice total, amount due, payment terms, remit-to, contact block) may end the table,
+    // but only after the last product-like row: if a product-like row comes later, the footer line is skipped alone.
+    const footerStartRe=/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totale?s?|total\s+non[\s-]*taxable|total\s+taxable|invoice\s+total|amount\s+due|balance\s+due|payment\s+terms?|terms\s*:|remit\s+to|thank\s+you|tel\b|phone\b|fax\b)/i;
     const deptRe=/^\d{1,3}\s+(?:produce|dairy|meat|meats|grocery|frozen|bakery|deli|seafood|beverage|beverages|dry|supplies|paper|poultry|pork|beef)\b/i;
+    const start=(headerIdx>=0?headerIdx+1:0);
+    const fulls=rows.map(r=>r.words.map(w=>w.text).join(' ').trim());
+    const productLike=full=>{
+      if(!full||intermediateRe.test(full)||footerStartRe.test(full)||deptRe.test(full))return false;
+      if(!/[A-Za-z]{3}/.test(full))return false;
+      return /^\d+(?:\.\d+)?\s+/.test(full)||/\d+[.,]\d{2}\b/.test(full);
+    };
+    let lastProduct=-1;
+    for(let i=start;i<rows.length;i++)if(productLike(fulls[i]))lastProduct=i;
     const out=[],meta=[];
     let inFooter=false;
-    for(let i=(headerIdx>=0?headerIdx+1:0);i<rows.length;i++){
-      const full=rows[i].words.map(w=>w.text).join(' ').trim();
+    for(let i=start;i<rows.length;i++){
+      const full=fulls[i];
       if(!full)continue;
-      if(/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totale?s?|total\s+non[\s-]*taxable|total\s+taxable|totals\s+for)\b/i.test(full)){
-        meta.push(full);
-        if(headerIdx>=0)inFooter=true;
+      if(intermediateRe.test(full)){meta.push(full);continue;}
+      if(/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totale?s?|total\s+non[\s-]*taxable|total\s+taxable)\b/i.test(full))meta.push(full);
+      if(footerStartRe.test(full)){
+        if(headerIdx>=0&&i>lastProduct)inFooter=true;
         continue;
       }
-      if(inFooter||footerStartRe.test(full)||deptRe.test(full)){
-        if(headerIdx>=0&&footerStartRe.test(full))inFooter=true;
-        continue;
-      }
+      if(inFooter||deptRe.test(full))continue;
       const kept=dropBands.length
         ?rows[i].words.filter(w=>{const xc=(w.x0+w.x1)/2;return !dropBands.some(([l,r])=>xc>=l&&xc<=r);})
         :rows[i].words;
@@ -283,8 +294,44 @@
     if(!parser)return raw;
     const boxed=tableTextFromWords(extractOcrWords(data));
     if(!boxed)return raw;
+    // Merge credible product evidence from both representations instead of choosing one,
+    // so a review or correction item present in only one of them is never dropped.
     const pr=parser.suggestions(raw),pb=parser.suggestions(boxed);
-    return pb.rows.length>=pr.rows.length&&pb.rows.length>0?boxed:raw;
+    const count=p=>p.rows.length+(p.unresolved||[]).length+(p.corrections||[]).length;
+    if(!count(pb))return raw;
+    if(!count(pr))return boxed;
+    // Boxed rows often drop the UPC column but keep the item number, so "UPC:item" and "item"
+    // are the same product here. Drop the UPC token from the side that has it when the other side
+    // only has the item number, then reconcile with the existing semantics.
+    const ids=p=>[...p.rows,...(p.unresolved||[]),...(p.corrections||[])].map(x=>x.productId||'').filter(Boolean);
+    const rawIds=ids(pr),boxedIds=ids(pb);
+    const tail=id=>id.slice(id.lastIndexOf(':')+1);
+    const stripUpc=(text,from,other)=>{
+      let out=text;
+      for(const id of from){
+        if(!id.includes(':'))continue;
+        const upc=id.slice(0,id.lastIndexOf(':')),item=tail(id);
+        if(other.includes(item)&&!other.includes(id)){
+          out=out.split(new RegExp('\\b'+upc+'\\s+'+item+'\\b','g')).join(item);
+        }
+      }
+      return out;
+    };
+    const merged=reconcilePasses(stripUpc(raw,rawIds,boxedIds),stripUpc(boxed,boxedIds,rawIds),parser);
+    // Two readings of one product can differ only because one representation lost the pack size
+    // ("15 LB", "24 CT"). When both carry the same billed prices, keep the more complete reading
+    // instead of a conflict between a representation and itself.
+    const pricesOf=s=>(String(s).match(/\d+[.,]\d{2}/g)||[]).map(t=>Number(t.replace(',','.')).toFixed(2)).join('|');
+    const completeness=s=>{const p=parser.suggestions(s);const row=p.rows[0];return (row&&String(row.qty)!==''&&row.unit?2:0)+(row?1:0);};
+    return merged.split('\n').map(line=>{
+      const m=/^CONFLICT \| (.+) \|\| (.+)$/.exec(line);
+      if(!m)return line;
+      const [a,b]=[m[1],m[2]];
+      const billed=s=>pricesOf(s).split('|').filter(Boolean).slice(-2).join('|');
+      if(!billed(a)||billed(a)!==billed(b))return line;
+      return completeness(b)>completeness(a)?b:a;
+    }).join('\n');
+
   }
   // Reconcile two OCR passes of the same page.
   // Never collapses differing non-empty product IDs; flags uncertain identity when one side lacks an ID;
