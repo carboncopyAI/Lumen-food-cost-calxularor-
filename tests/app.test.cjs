@@ -1765,3 +1765,26 @@ test('end-to-end pass reconciliation preserves distinct UPCs and surfaces damage
  assert.match(invText, /\$15\.00/);
  assert.match(invText, /\$3\.75 \/ each/);
 });
+
+test('mobile batch selection keeps uncertain lines folded, saves only complete rows and persists',async t=>{
+ const p=await setup(t);
+ await p.setViewportSize({width:390,height:844});
+ await p.reload();
+ await p.locator('#importView').waitFor({state:'visible'});
+ await setInput(p,'#extractedText','Coffee 3 lb 9.00\nRice 2 lb 6.00\nMint 2 each 1.00 2.02\nSage 2 each 1.00 2.03');
+ await suggest(p);
+ assert.equal(await p.locator('#needsReviewList details').count(),2);
+ assert.equal(await p.locator('#needsReviewList details[open]').count(),0);
+ await p.click('#selectComplete');
+ assert.equal(await p.locator('#invoiceDrafts input:checked').count(),2);
+ assert.equal(await p.locator('#needsReviewList input:checked').count(),0);
+ await p.click('#selectComplete');
+ assert.ok(await p.isDisabled('#quickSave'));
+ await p.click('#selectComplete');
+ await p.click('#quickSave');
+ assert.equal(await p.locator('#needsReviewList details').count(),2);
+ await p.reload();
+ assert.match(await p.textContent('#invList'),/Coffee/);
+ assert.match(await p.textContent('#invList'),/Rice/);
+ assert.doesNotMatch(await p.textContent('#invList'),/Mint|Sage/);
+});

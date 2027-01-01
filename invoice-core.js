@@ -195,6 +195,8 @@
     name=cleanProductName(name);
     if(isNonProductName(name))return null;
     if(!pair||qty<=0){
+      // Discard the damaged numeric tail only for naming, never for pricing.
+      if(upcCodes&&!pair)name=name.replace(/\s+(?:[+$]?\d+[.,]\d{1,2}|\+\d+)\s+.*$/,'').trim();
       const u=makeUnresolved(line,name,'Unit price and extended total could not both be verified. Check the photo and enter exact amounts.',productId);
       if(u)return {unresolved:u};
       const c=makeCorrection(line,name,'Needs correction: broken or unreadable final price. Check original text against the photo.',productId);
@@ -219,6 +221,8 @@
         row.warning='Check the case size before saving.';
       }else{
         row.qty='';row.unit='';
+        if(upcCodes&&Number.isSafeInteger(packCount)&&packCount>1&&packCount<=1000&&
+           Number.isSafeInteger(qty)&&qty>0&&qty*packCount<=100000)row.caseCountOption=qty*packCount;
         row.warning=qty+' case(s). Tap the item to enter total weight or count and unit.';
       }
     }
@@ -298,6 +302,11 @@
         uncertainDup=true;
         line=line.replace(/^UNCERTAIN_DUP\s*\|\s*/i,'').trim();
       }
+      // A department rollup has a short department code and a run of
+      // financial columns, without a purchase unit or supplier identifier.
+      if(/^[^a-z0-9]*final\s+totale?\b/i.test(line)||/^\d{1,3}\s+tots?\s+for\b/i.test(line))continue;
+      if(/^\d{1,3}\s+[a-z]/i.test(line)&&! /\b(?:ea|each|lb|lbs|kg|cs|case|oz|ct|pk)\b/i.test(line)
+        &&(line.match(/\d+[.,]\d{2}\b/g)||[]).length>=3)continue;
       if(headerPrefixRe.test(line))continue;
       if(isInvoiceCharge(line))continue;
       const columns=purchaseColumns(line);
