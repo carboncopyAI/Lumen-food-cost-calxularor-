@@ -1626,14 +1626,14 @@ test('conflicting pack sizes keep the billed price, blank normalized quantity an
  assert.equal(single.rows[0].price,32);assert.equal(InvoiceCore.batchReady(single.rows[0]),true);
 });
 
-function syntheticSplitBox(textLines, boxLines){
- const words=[];
- boxLines.forEach((line,r)=>line.split(/\s+/).forEach((text,c)=>words.push({text,bbox:{x0:20+c*70,y0:20+r*30,x1:20+c*70+55,y1:20+r*30+14}})));
- const data={text:textLines.join('\n'),words};
- const canvas=()=>({width:800,height:600,getContext:()=>({fillStyle:'',fillRect(){},drawImage(){},getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4)})})});
+function syntheticSplitBox(textLines, boxLines, retry){
+ const mkWords=lines=>{const words=[];lines.forEach((line,r)=>line.split(/\s+/).forEach((text,c)=>words.push({text,bbox:{x0:20+c*70,y0:20+r*30,x1:20+c*70+55,y1:20+r*30+14}})));return words;};
+ const data={text:textLines.join('\n'),words:mkWords(boxLines)};
+ if(retry)retry={text:retry.textLines.join('\n'),words:mkWords(retry.boxLines)};
+ const canvas=()=>({width:800,height:600,getContext:()=>({fillStyle:'',fillRect(){},drawImage(){},putImageData(){},getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4)})})});
  const box={console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array,DOMException,createImageBitmap:async()=>({width:800,height:600,close(){}}),
   document:{baseURI:'http://localhost/index.html',createElement:()=>canvas(),head:{append(){}}},
-  window:{InvoiceCore,Tesseract:{createWorker:async()=>({recognize:async()=>({data}),terminate:async()=>{}})}}};
+  window:{InvoiceCore,Tesseract:{createWorker:async()=>{let calls=0;return {recognize:async()=>{calls++;const d=retry&&calls>1?retry:data;return {data:d};},terminate:async()=>{}};}}}};
  require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8'),box);
  return box.window.InvoiceExtract;
 }
@@ -1672,5 +1672,42 @@ test('pack comparison uses one base per dimension and treats equivalent packs as
   assert.notEqual(r.rows[0].qty,'',line);
   assert.doesNotMatch(r.rows[0].warning||'',/Pack sizes conflict/,line);
   assert.equal(InvoiceCore.batchReady(r.rows[0]),true,line);
+ }
+});
+
+test('an explicit pack conflict in one OCR reading survives reconciliation with a clean reading, in both orders',async()=>{
+ const A='123456 1 CS 8x1LB Tea 24.00 24.00', B='123456 1 CS 4x1LB 8x1LB Tea 24.00 24.00';
+ for(const [text,boxed] of [[A,B],[B,A]]){
+  const out=await syntheticSplitBox([text,'2 EA Coffee 3.00 6.00'],[boxed,'2 EA Coffee 3.00 6.00']).extract([syntheticPhoto()]);
+  const r=InvoiceCore.suggestions(out.text);
+  const tea=[...r.rows,...r.unresolved,...r.corrections].filter(x=>/tea/i.test(x.name+' '+x.source));
+  assert.equal(tea.length,1,text+' / '+boxed+' -> '+JSON.stringify(out.text));
+  assert.equal(r.rows.filter(x=>/tea/i.test(x.name)&&InvoiceCore.batchReady(x)).length,0,JSON.stringify(out.text));
+  assert.ok(tea.every(x=>!InvoiceCore.batchReady(x)));
+  assert.equal(tea[0].qty,'',JSON.stringify(tea[0]));
+  assert.equal(tea[0].unit,'');
+  assert.match(tea[0].source,/4x1LB/i,tea[0].source);
+  assert.match(tea[0].source,/8x1LB/i,tea[0].source);
+  const coffee=r.rows.filter(x=>/coffee/i.test(x.name));
+  assert.equal(coffee.length,1,JSON.stringify(out.text));
+  assert.equal(InvoiceCore.batchReady(coffee[0]),true);
+ }
+});
+test('an explicit pack conflict seen only in the retry pass survives reconciliation with a clean first pass',async()=>{
+ const H='Qty Unit Description Price Extended';
+ const A='123456 1 CS 8x1LB Tea 24.00 24.00', B='123456 1 CS 4x1LB 8x1LB Tea 24.00 24.00', K='2 EA Coffee 3.00 6.00';
+ const clean={textLines:[H,A,K],boxLines:[H,A,K]}, conflict={textLines:[H,B,K],boxLines:[H,B,K]};
+ const mixed={textLines:[H,A,K],boxLines:[H,B,K]};
+ for(const [first,retry] of [[clean,conflict],[conflict,clean],[clean,mixed],[mixed,clean]]){
+  const out=await syntheticSplitBox(first.textLines,first.boxLines,{textLines:retry.textLines,boxLines:retry.boxLines}).extract([syntheticPhoto()]);
+  const r=InvoiceCore.suggestions(out.text);
+  const tea=[...r.rows,...r.unresolved,...r.corrections].filter(x=>/tea/i.test(x.name+' '+x.source));
+  assert.equal(tea.length,1,JSON.stringify(out.text));
+  assert.ok(tea.every(x=>!InvoiceCore.batchReady(x)),JSON.stringify(out.text));
+  assert.equal(tea[0].qty,'',JSON.stringify(out.text));
+  assert.match(tea[0].source,/4x1LB/i,tea[0].source);
+  const coffee=r.rows.filter(x=>/coffee/i.test(x.name));
+  assert.equal(coffee.length,1,JSON.stringify(out.text));
+  assert.equal(InvoiceCore.batchReady(coffee[0]),true);
  }
 });

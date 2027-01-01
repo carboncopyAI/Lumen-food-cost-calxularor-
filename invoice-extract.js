@@ -332,6 +332,10 @@
       const billed=s=>pricesOf(s).split('|').filter(Boolean).slice(-2).join('|');
       if(!billed(a)||billed(a)!==billed(b))return line;
       const ra=reading(a),rb=reading(b);
+      // A reading whose own pack expressions conflict has intentionally blank quantity and unit.
+      // That is disputed evidence, not missing evidence, so never enrich it away.
+      const conflicted=x=>!!(x.row&&x.row.verification&&x.row.verification.code==='pack-conflict');
+      if(conflicted(ra)||conflicted(rb))return line;
       if(ra.complete&&rb.complete){
         const agrees=sameAmount(ra.row.qty,rb.row.qty)&&ra.row.unit===rb.row.unit&&Number(ra.row.price)===Number(rb.row.price);
         if(!agrees)return line;
@@ -396,7 +400,13 @@
       if(j<0){outLines.push(a.item.source);continue;}
       used2.add(j);
       const b=e2[j];
-      if(rank[a.kind]>rank[b.kind]){outLines.push(a.item.source);}
+      const disputed=x=>!!(x.item&&x.item.verification&&x.item.verification.code==='pack-conflict')||(String(x.item&&x.item.source||'').includes(' / ')&&/\d\s*[x×\/]\s*\d/i.test(String(x.item.source)));
+      if(disputed(a)||disputed(b)){
+        // A disputed pack reading stays disputed across passes; keep both sources on one item.
+        const sa=String(a.item.source),sb=String(b.item.source);
+        outLines.push(sa===sb?sa:(disputed(a)&&sa.includes(sb)?sa:(disputed(b)&&sb.includes(sa)?sb:sa+' / '+sb)));
+      }
+      else if(rank[a.kind]>rank[b.kind]){outLines.push(a.item.source);}
       else if(rank[b.kind]>rank[a.kind]){outLines.push(b.item.source);}
       else if(a.kind==='row'&&b.kind==='row'){
         const oneMissingId=Boolean(a.pid)!==Boolean(b.pid);

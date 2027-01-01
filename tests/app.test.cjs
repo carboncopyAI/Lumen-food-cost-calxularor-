@@ -1982,3 +1982,34 @@ test('at 390px contradictory OCR readings of one product stay one review item an
   assert.equal(await p.locator('#needsReviewList input[type=checkbox]:checked').count(), 0);
  }
 });
+
+test('at 390px an explicit pack conflict in one OCR reading stays unconfirmed and Select complete still selects an unrelated clean product', { timeout: 120000 }, async t => {
+ const A = '123456 1 CS 8x1LB Tea 24.00 24.00', B = '123456 1 CS 4x1LB 8x1LB Tea 24.00 24.00', K = '2 EA Coffee 3.00 6.00';
+ for (const [text, boxed] of [[A, B], [B, A]]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await p.evaluate(({ text, boxed, K }) => {
+   const lines = [boxed, K], words = [];
+   lines.forEach((line, r) => line.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 70, y0: 20 + r * 30, x1: 75 + c * 70, y1: 34 + r * 30 } })));
+   window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text: [text, K].join('\n'), words } }), terminate: async () => {} }) };
+  }, { text, boxed, K });
+  await p.locator('#invoicePhoto').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await sampleImage(p) });
+  await submitPhoto(p);
+  await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+  const items = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => ({ name: document.querySelector('#invoiceDraft-' + i + '-name')?.value, qty: document.querySelector('#invoiceDraft-' + i + '-qty')?.value, checked: document.querySelector('#invoiceDrafts .list:nth-child(' + (i + 1) + ') input[type=checkbox]')?.checked })));
+  const review = await p.locator('#needsReviewList .list').count();
+  assert.equal(items.length + review, 2, JSON.stringify(items) + ' review ' + review);
+  assert.ok(items.every(x => !x.checked));
+  const shown = (await p.inputValue('#extractedText'));
+  assert.match(shown, /4x1LB/i, shown);
+  assert.match(shown, /8x1LB/i, shown);
+  assert.equal(await p.locator('#selectComplete').isEnabled(), true);
+  await p.click('#selectComplete');
+  const after = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => ({ name: document.querySelector('#invoiceDraft-' + i + '-name')?.value, checked: document.querySelector('#invoiceDrafts .list:nth-child(' + (i + 1) + ') input[type=checkbox]')?.checked })));
+  const coffee = after.filter(x => /coffee/i.test(x.name || ''));
+  assert.equal(coffee.length, 1, JSON.stringify(after));
+  assert.equal(coffee[0].checked, true, JSON.stringify(after));
+  assert.ok(after.filter(x => !/coffee/i.test(x.name || '')).every(x => !x.checked), JSON.stringify(after));
+  assert.equal(await p.locator('#needsReviewList input[type=checkbox]:checked').count(), 0);
+ }
+});
