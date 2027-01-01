@@ -108,7 +108,7 @@
       ctx.drawImage(image,0,0,canvas.width,canvas.height);return canvas;
     }finally{URL.revokeObjectURL(objectURL);}
   }
-  // Normalize faint print, suppress long grid rules and align the text baselines.
+  // Normalize faint print, align text baselines first, then suppress long grid rules.
   function tablePixels(gray,w,h){
     const contrast=new Uint8Array(w*h).fill(255);const ink=new Uint8Array(w*h),sum=new Uint32Array(w*h);
     for(let y=0;y<h;y++){
@@ -118,26 +118,20 @@
       }
     }
     const r=Math.max(7,Math.round(w/100));
-    for(let y=r;y<h-r;y++)for(let x=r;x<w-r;x++){
-      const i=y*w+x,a=i-r*w,b=i+r*w;
-      const avg=(sum[b+r]-sum[a+r]-sum[b-r]+sum[a-r])/(4*r*r);
-      ink[i]=avg>80&&avg-gray[i]>28?1:0;
-      if(avg>75)contrast[i]=Math.max(0,Math.min(255,255-(avg-gray[i]-9)*2.6));
-    }
-
-    function rule(i,step,cross,len){
-      let count=0;
-      for(let j=-len;j<=len;j++){
-        const p=i+j*step;
-        if(ink[p]||ink[p-cross]||ink[p+cross])count++;
+    for(let y=1;y<h-1;y++){
+      const y0=Math.max(0,y-r),y1=Math.min(h-1,y+r);
+      for(let x=1;x<w-1;x++){
+        const x0=Math.max(0,x-r),x1=Math.min(w-1,x+r);
+        const area=(x1-x0+1)*(y1-y0+1);
+        const s=sum[y1*w+x1]-(x0?sum[y1*w+x0-1]:0)-(y0?sum[(y0-1)*w+x1]:0)+(x0&&y0?sum[(y0-1)*w+x0-1]:0);
+        const avg=s/area,i=y*w+x;
+        ink[i]=avg>80&&avg-gray[i]>26?1:0;
+        if(avg>75)contrast[i]=Math.max(0,Math.min(255,255-(avg-gray[i]-9)*2.6));
       }
-      return count>len*1.82;
     }
-    const points=[],len=Math.max(12,Math.round(w/70));
-    for(let i=0;i<ink.length;i++)if(ink[i]){
-      if(rule(i,w,1,len)||rule(i,1,w,len))contrast[i]=255;
-      else if(points.length<150000)points.push(i);
-    }
+    // Estimate skew before rule removal so rotated table borders become straight vertical/horizontal lines.
+    const points=[];
+    for(let i=0;i<ink.length&&points.length<160000;i++)if(ink[i])points.push(i);
     let slope=0,best=0;
     const bins=new Int32Array(h+w);
     for(let k=-72;k<=72;k++){
@@ -148,10 +142,37 @@
       }
       if(score>best){best=score;slope=k/800;}
     }
-    const out=new Uint8Array(w*h).fill(255);
+    const out=new Uint8Array(w*h).fill(255),dInk=new Uint8Array(w*h);
     for(let x=0;x<w;x++){
-      const dy=(x-w/2)*slope,offset=Math.floor(dy)*w,f=dy-Math.floor(dy);
-      for(let i=x;i<ink.length;i+=w)out[i-offset]=Math.round((1-f)*contrast[i]+f*(contrast[i+w]??255));
+      const dy=(x-w/2)*slope,shift=Math.floor(dy),f=dy-shift;
+      for(let y=0;y<h;y++){
+        const ty=y-shift;
+        if(ty<0||ty>=h)continue;
+        const i=y*w+x,ti=ty*w+x;
+        const val=Math.round((1-f)*contrast[i]+f*(y+1<h?contrast[i+w]:255));
+        out[ti]=val;
+        dInk[ti]=val<200?1:0;
+      }
+    }
+    function rule(i,step,cross,len){
+      let count=0;
+      for(let j=-len;j<=len;j++){
+        const p=i+j*step;
+        if(p<0||p>=dInk.length)continue;
+        if(dInk[p]||dInk[p-cross]||dInk[p+cross])count++;
+      }
+      return count>len*1.75;
+    }
+    const len=Math.max(12,Math.round(w/70));
+    const clear=[];
+    for(let i=0;i<dInk.length;i++)if(dInk[i]){
+      if(rule(i,w,1,len))clear.push([i,1]);
+      else if(rule(i,1,w,len))clear.push([i,w]);
+    }
+    for(const [i,cross] of clear){
+      out[i]=255;
+      if(i-cross>=0)out[i-cross]=255;
+      if(i+cross<out.length)out[i+cross]=255;
     }
     return out;
   }
@@ -198,15 +219,38 @@
       const raw=result.data.text||'',parser=window.InvoiceCore;
       if(!parser||canvas.width<320||canvas.height<100)return raw;
       const initial=parser.suggestions(raw);
-      if(initial.rows.length&&!/unit\s*price|extended\s*price|\d{10,14}\s+\d{4,8}/i.test(raw))return raw;
+      const hasTableSignals=/unit\s*price|extended|ext\.?\s*price|retail|gp%|pack|item\s*(?:no\.?|#|code)|\d{4,14}/i.test(raw);
+      const initialUnresolved=initial.unresolved?initial.unresolved.length:0;
+      if(initial.rows.length&&!initial.skippedCount&&!initialUnresolved&&!hasTableSignals)return raw;
       onProgress('Reading item and price columns…');
       let zoom;
       try{zoom=prepareTable(canvas);}catch{check(signal);return raw;}
       try{
         const retry=await worker.recognize(zoom,{tessedit_pageseg_mode:'6'});check(signal);
         const alternate=retry.data.text||'',parsed=parser.suggestions(alternate);
-        // Never merge guesses from different passes or count an item twice.
-        return parsed.rows.length>initial.rows.length?alternate:raw;
+        const parsedUnresolved=parsed.unresolved?parsed.unresolved.length:0;
+        const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+        // Pick the stronger pass as primary, then merge unique product lines from the other pass.
+        const useAlt=parsed.rows.length>initial.rows.length||
+          (parsed.rows.length===initial.rows.length&&parsedUnresolved>initialUnresolved)||
+          (parsed.rows.length===initial.rows.length&&parsedUnresolved===initialUnresolved&&alternate.trim().length>raw.trim().length&&parsed.rows.length+parsedUnresolved>0);
+        const primaryText=useAlt?alternate:raw;
+        const primaryParsed=useAlt?parsed:initial;
+        const secondaryParsed=useAlt?initial:parsed;
+        const covered=new Set([
+          ...primaryParsed.rows.map(r=>norm(r.name)),
+          ...(primaryParsed.unresolved||[]).map(u=>norm(u.name))
+        ].filter(Boolean));
+        const extra=[];
+        for(const r of secondaryParsed.rows){
+          const k=norm(r.name);
+          if(k&&!covered.has(k)&&r.source){covered.add(k);extra.push(r.source);}
+        }
+        for(const u of (secondaryParsed.unresolved||[])){
+          const k=norm(u.name);
+          if(k&&!covered.has(k)&&u.source){covered.add(k);extra.push(u.source);}
+        }
+        return extra.length?(primaryText.trimEnd()+'\n'+extra.join('\n')):primaryText;
       }finally{zoom.width=zoom.height=1;}
     }
     try{

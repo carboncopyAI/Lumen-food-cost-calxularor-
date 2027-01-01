@@ -1500,3 +1500,177 @@ test('declining a replacement keeps checked suggestions and the verified selecti
  assert.equal(await p.textContent('#photoStatus'), statusBefore);
  assert.equal(await p.isDisabled('#extractInvoice'), false);
 });
+
+
+async function syntheticDistributorImage(p, { degraded = false } = {}) {
+ const ITEMS = [
+  ['000000001001', '401001', '3', 'EA', '1',  '17.97', 'NORTHVALE ROMAINE HEARTS',     '5.99', '40.0', '3.50',  '10.50'],
+  ['000000001002', '401002', '2', 'CS', '15', '35.00', 'VALLEY RUSSET POTATO 15 LB',   '2.33', '38.6', '10.75', '21.50'],
+  ['000000001003', '401003', '2', 'CS', '12', '27.96', 'MEADOW BARTLETT PEARS',        '2.33', '23.1', '10.75', '21.50'],
+  ['000000001004', '401004', '4', 'EA', '1',  '23.96', 'HARBOR SWEET ONIONS',          '5.99', '37.4', '3.75',  '15.00'],
+  ['000000001005', '401005', '5', 'LB', '1',  '34.95', 'CRESTVIEW CHEDDAR BLOCK',      '6.99', '39.9', '4.20',  '21.00'],
+  ['000000001006', '401006', '2', 'CS', '24', '47.76', 'OAKRIDGE BRIOCHE ROLLS 24 CT', '1.99', '24.6', '18.00', '36.00'],
+  ['000000001007', '401007', '3', 'CS', '10', '69.90', 'PINECREST TURKEY BREAST 10 LB','2.33', '28.5', '16.65', '49.95'],
+  ['000000001008', '401008', '6', 'EA', '1',  '29.94', 'SUNRIDGE ROMA TOMATOES',       '4.99', '35.9', '3.20',  '19.20'],
+  ['000000001009', '401009', '1', 'CS', '6',  '32.94', 'RIVERBEND OLIVE OIL',          '5.49', '27.1', '24.00', '24.00'],
+  ['000000001010', '401010', '4', 'LB', '1',  '27.96', 'HILLTOP SMOKED BACON',         '6.99', '31.3', '4.80',  '19.20'],
+  ['000000001011', '401011', '2', 'EA', '1',  '15.98', 'CLEARBROOK HEAVY CREAM',       '7.99', '34.9', '5.20',  '10.40'],
+ ];
+ const FEES = [
+  ['000000009001', '900001', '1', 'EA', '1',  '.00',   'FUEL SURCHARGE',               '.00',  '.0',   '8.50',  '8.50'],
+  ['000000009002', '900002', '1', 'EA', '1',  '.00',   'DELIVERY FEE',                 '.00',  '.0',   '6.00',  '6.00'],
+ ];
+ return Buffer.from(await p.evaluate(({ ITEMS, FEES, degraded }) => {
+  const W = 2000, H = 1150;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = degraded ? '#f2f0ea' : '#ffffff'; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (degraded) {
+   ctx.translate(W / 2, H / 2); ctx.rotate(1.6 * Math.PI / 180); ctx.translate(-W / 2, -H / 2);
+   ctx.filter = 'blur(0.6px)';
+  }
+  ctx.fillStyle = degraded ? '#2e2e2e' : '#111111';
+  ctx.font = 'bold 28px Arial, sans-serif';
+  ctx.fillText('SYNTHETIC REGIONAL FOODS — INVOICE #88412', 40, 55);
+  const cols = [40, 260, 385, 455, 535, 615, 730, 1270, 1390, 1510, 1690];
+  const hdr = ['UPC', 'Item No.', 'Qty', 'Unit', 'Pack', 'ExtRet', 'Description', 'Retail', 'GP%', 'Unit Price', 'Extended Price'];
+  const y0 = 105, rowH = 56;
+  const allRows = [...ITEMS, ...FEES];
+  const tableH = (allRows.length + 1) * rowH;
+  ctx.strokeStyle = degraded ? '#555' : '#333'; ctx.lineWidth = 2;
+  ctx.strokeRect(30, y0 - 36, W - 60, tableH);
+  for (let r = 0; r <= allRows.length; r++) {
+   ctx.beginPath(); ctx.moveTo(30, y0 - 36 + r * rowH); ctx.lineTo(W - 30, y0 - 36 + r * rowH); ctx.stroke();
+  }
+  for (const x of cols.slice(1)) {
+   ctx.beginPath(); ctx.moveTo(x - 10, y0 - 36); ctx.lineTo(x - 10, y0 - 36 + tableH); ctx.stroke();
+  }
+  ctx.font = 'bold 22px Arial, sans-serif'; hdr.forEach((h, i) => ctx.fillText(h, cols[i], y0));
+  ctx.font = '23px Arial, sans-serif';
+  allRows.forEach((row, idx) => row.forEach((cell, i) => ctx.fillText(cell, cols[i], y0 + (idx + 1) * rowH)));
+  const yFoot = y0 + (allRows.length + 2) * rowH;
+  ctx.font = 'bold 24px Arial, sans-serif';
+  ctx.fillText('SUBTOTAL  248.25', 1480, yFoot);
+  ctx.fillText('ALLOWANCE  -5.00', 1480, yFoot + 38);
+  ctx.fillText('FINAL TOTAL  257.75', 1480, yFoot + 76);
+  ctx.restore();
+  if (degraded) {
+   const img = ctx.getImageData(0, 0, W, H);
+   for (let i = 0; i < img.data.length; i += 4) {
+    const n = ((i * 2654435761) & 31) - 16;
+    img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
+    img.data[i+1] = Math.max(0, Math.min(255, img.data[i+1] + n));
+    img.data[i+2] = Math.max(0, Math.min(255, img.data[i+2] + n));
+   }
+   ctx.putImageData(img, 0, 0);
+  }
+  return c.toDataURL('image/jpeg', degraded ? 0.78 : 0.94).split(',')[1];
+ }, { ITEMS, FEES, degraded }), 'base64');
+}
+
+async function syntheticSummaryImage(p) {
+ return Buffer.from(await p.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 1400; c.height = 500;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 1400, 500);
+  ctx.fillStyle = '#111111'; ctx.font = 'bold 34px Arial, sans-serif';
+  ctx.fillText('SYNTHETIC REGIONAL FOODS — SUMMARY PAGE', 40, 80);
+  ctx.font = '28px Arial, sans-serif';
+  ctx.fillText('TOTALS FOR: 11 PRODUCE & DAIRY  248.25', 40, 160);
+  ctx.fillText('Total Non-Taxable  248.25  248.25', 40, 220);
+  ctx.fillText('Total Taxable  14.50  14.50', 40, 280);
+  ctx.fillText('Final Totals  262.75  262.75  50.00  19.03', 40, 340);
+  return c.toDataURL('image/jpeg', 0.92).split(',')[1];
+ }), 'base64');
+}
+
+test('multi-column synthetic distributor invoice recovers all 11 products once alone and paired with a summary page, excluding fees and summary rows', { timeout: 180000 }, async t => {
+ const p = await setup(t); await p.click('#tabImport');
+ const itemImg = await syntheticDistributorImage(p, { degraded: false });
+ const summaryImg = await syntheticSummaryImage(p);
+ const expectedPrices = ['10.5', '21.5', '21.5', '15', '21', '36', '49.95', '19.2', '24', '19.2', '10.4'];
+
+ // 1. Item page alone
+ await p.locator('#invoicePhoto').setInputFiles([{ name: 'dist-items.jpg', mimeType: 'image/jpeg', buffer: itemImg }]);
+ await submitPhoto(p);
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 120000 });
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 11);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+ const soloPrices = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => document.querySelector('#invoiceDraft-' + i + '-price')?.value));
+ assert.deepEqual(soloPrices, expectedPrices);
+ const soloNames = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => document.querySelector('#invoiceDraft-' + i + '-name')?.value));
+ assert.ok(!soloNames.some(n => /FUEL|DELIVERY|ALLOWANCE|SUBTOTAL|TOTAL/i.test(n)), soloNames.join(', '));
+
+ // 2. Item page paired with summary page
+ await p.click('#clearInvoice');
+ await p.locator('#invoicePhoto').setInputFiles([
+  { name: 'dist-items.jpg', mimeType: 'image/jpeg', buffer: itemImg },
+  { name: 'dist-summary.jpg', mimeType: 'image/jpeg', buffer: summaryImg }
+ ]);
+ await submitPhoto(p);
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 120000 });
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 11);
+ const pairedPrices = await p.evaluate(() => [...document.querySelectorAll('#invoiceDrafts .list')].map((_, i) => document.querySelector('#invoiceDraft-' + i + '-price')?.value));
+ assert.deepEqual(pairedPrices, expectedPrices);
+
+ // 3. Approve a recovered item and verify it is searchable in Ingredients with exact unit & cost
+ await p.locator('#invoiceDrafts input[type=checkbox]').first().check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'), /added to Ingredients/);
+ await p.click('#tabInv');
+ await p.fill('#search', 'romaine');
+ const invText = await p.textContent('#invList');
+ assert.match(invText, /NORTHVALE ROMAINE HEARTS/);
+ assert.match(invText, /\$10\.50/);
+ assert.match(invText, /\$3\.50 \/ each/);
+});
+
+test('degraded and unresolved product lines surface in Needs review with source text and blank fields until completed and explicitly approved', async t => {
+ const p = await setup(t); await p.click('#tabImport');
+ const degradedText = [
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50 -',
+  '000000001008 401008 3 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20 B',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50 -',
+  'ALLOWANCE -5.00',
+  'SUBTOTAL 29.70',
+  'Total Non-Taxable 29.70 29.70'
+ ].join('\n');
+ await setInput(p, '#extractedText', degradedText);
+ await suggest(p);
+
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 1);
+ assert.equal(await p.isVisible('#needsReviewSection'), true);
+ assert.equal(await p.locator('#needsReviewList .list').count(), 1);
+ const reviewText = await p.textContent('#needsReviewList');
+ assert.match(reviewText, /SUNRIDGE ROMA TOMATOES/);
+ assert.match(reviewText, /Read from photo:.*000000001008/);
+ assert.equal(await p.inputValue('#needsReview-0-qty'), '');
+ assert.equal(await p.inputValue('#needsReview-0-unit'), '');
+ assert.equal(await p.inputValue('#needsReview-0-price'), '');
+ const revCheck = p.locator('#needsReviewList input[type=checkbox]');
+ assert.equal(await revCheck.isDisabled(), true);
+ assert.equal(await revCheck.isChecked(), false);
+ assert.equal(await p.isDisabled('#stageInvoice'), true);
+
+ // Inventory remains unchanged before explicit approval
+ await p.click('#tabInv');
+ assert.match(await p.textContent('#invList'), /No ingredients yet/);
+ await p.click('#tabImport');
+
+ // Complete the unresolved item, explicitly approve it, and confirm searchable unit & cost
+ await p.fill('#needsReview-0-qty', '6');
+ await p.selectOption('#needsReview-0-unit', 'each');
+ await p.fill('#needsReview-0-price', '19.20');
+ assert.equal(await revCheck.isDisabled(), false);
+ assert.equal(await revCheck.isChecked(), false);
+ await revCheck.check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'), /added to Ingredients/);
+ await p.click('#tabInv');
+ await p.fill('#search', 'roma tomatoes');
+ const savedText = await p.textContent('#invList');
+ assert.match(savedText, /SUNRIDGE ROMA TOMATOES/);
+ assert.match(savedText, /\$19\.20/);
+ assert.match(savedText, /\$3\.20 \/ each/);
+});

@@ -1103,3 +1103,76 @@ test('Item 7 multi-line invoice extraction verifies name, qty, unit, unit price,
  assert.equal(res.rows[4].price,7.5);
  assert.match(res.rows[4].warning,/Unit unclear/i);
 });
+
+
+test('distributor table rows handle trailing border artifacts, noisy OCR, misread units, and dual qty columns without inventing values',()=>{
+ const noisy=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50 I',
+  '000000001002 401002 2 CS 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.50 B',
+  '000000001003 401003 2 CS 12 27.96 MEADOW BARTLETT PEARS 2.33 23.1 10.75 21.50 Bh',
+  '000000001004 401004 4 E4 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15.00 Bb',
+  '000000001005 401005 5 LB 1 34.95 CRESTVIEW CHEDDAR BLOCK 6.99 39.9 4.20 21.00 x',
+  '401006 2 2 CS 24 CT OAKRIDGE BRIOCHE ROLLS 24 CT 1.99 24.6 18.00 36.00 T',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50 Bh',
+  '000000009002 900002 1 EA 1 .00 DELIVERY FEE .00 .0 6.00 6.00 J',
+  'PROMO ALLOWANCE -5.00',
+  'SUBTOTAL 125.00',
+  'TOTALS FOR: 11 PRODUCE & DAIRY 125.00',
+  'Final Totals 134.50 134.50 25.00 18.59'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(noisy);
+ assert.equal(x.rows.length,6);
+ assert.deepEqual(x.rows.map(r=>[r.name,r.qty,r.unit,r.price,r.printedRate]),[
+  ['NORTHVALE ROMAINE HEARTS',3,'each',10.5,3.5],
+  ['VALLEY RUSSET POTATO 15 LB',30,'lb',21.5,10.75],
+  ['MEADOW BARTLETT PEARS','','',21.5,10.75],
+  ['HARBOR SWEET ONIONS',4,'',15,3.75],
+  ['CRESTVIEW CHEDDAR BLOCK',5,'lb',21,4.2],
+  ['OAKRIDGE BRIOCHE ROLLS 24 CT',48,'each',36,18],
+ ]);
+ assert.equal(x.unresolved.length,0);
+ assert.ok(x.rows.every(r=>r.approved===false));
+});
+
+test('unresolved product lines surface for review with source text and blank uncertain fields while excluding fees and summary rows',()=>{
+ const text=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 3 EA 1 17.97 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20',
+  '000000001003 401003 ? ?? 1 12.00 RIVERBEND OLIVE OIL 5.49 27.1 24.00',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50',
+  'ALLOWANCE -5.00',
+  'SUBTOTAL 53.70',
+  'Total Non-Taxable 53.70 53.70'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(text);
+ assert.equal(x.rows.length,1);
+ assert.equal(x.rows[0].name,'NORTHVALE ROMAINE HEARTS');
+ assert.equal(x.unresolved.length,2);
+ for(const u of x.unresolved){
+  assert.equal(u.approved,false);
+  assert.equal(u.needsReview,true);
+  assert.equal(u.qty,'');
+  assert.equal(u.unit,'');
+  assert.equal(u.price,'');
+  assert.ok(u.source.length>0);
+  assert.ok(u.warning.length>0);
+ }
+ assert.match(x.unresolved[0].source,/SUNRIDGE ROMA TOMATOES/);
+ assert.match(x.unresolved[1].source,/RIVERBEND OLIVE OIL/);
+});
+
+test('duplicate product rows across overlapping pages or passes are deduplicated once, preferring validated rows',()=>{
+ const text=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50 I',
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 3 EA 1 17.97 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20',
+  '000000001002 401002 6 EA 1 29.94 SUNRIDGE ROMA TOMATOES 4.99 35.9 3.20 19.20'
+ ].join('\n');
+ const x=InvoiceCore.suggestions(text);
+ assert.equal(x.rows.length,2);
+ assert.equal(x.unresolved.length,0);
+ assert.deepEqual(x.rows.map(r=>[r.name,r.qty,r.price]),[
+  ['NORTHVALE ROMAINE HEARTS',3,10.5],
+  ['SUNRIDGE ROMA TOMATOES',6,19.2]
+ ]);
+});
