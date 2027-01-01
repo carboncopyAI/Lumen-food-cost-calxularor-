@@ -1769,7 +1769,8 @@ test('end-to-end pass reconciliation preserves distinct UPCs and surfaces damage
 test('mobile batch selection keeps uncertain lines folded, saves only complete rows and persists',async t=>{
  const p=await setup(t);
  await p.setViewportSize({width:390,height:844});
- await p.click('#tabImport');
+ await p.reload();
+ await p.locator('#importView').waitFor({state:'visible'});
  await setInput(p,'#extractedText','Coffee 3 lb 9.00\nRice 2 lb 6.00\nMint 2 each 1.00 2.02\nSage 2 each 1.00 2.03');
  await suggest(p);
  assert.equal(await p.locator('#needsReviewList details').count(),2);
