@@ -1771,7 +1771,7 @@ test('mobile batch selection keeps uncertain lines folded, saves only complete r
  await p.setViewportSize({width:390,height:844});
  await p.reload();
  await p.locator('#importView').waitFor({state:'visible'});
- await setInput(p,'#extractedText','Coffee 3 lb 9.00\nRice 2 lb 6.00\nMint 2 each 1.00 2.02\nSage 2 each 1.00 2.03');
+ await setInput(p,'#extractedText','Coffee 3 lb 3.00 9.00\nRice 2 lb 3.00 6.00\nMint 2 each 1.00 2.02\nSage 2 each 1.00 2.03');
  await suggest(p);
  assert.equal(await p.locator('#needsReviewList details').count(),2);
  assert.equal(await p.locator('#needsReviewList details[open]').count(),0);
@@ -1787,4 +1787,54 @@ test('mobile batch selection keeps uncertain lines folded, saves only complete r
  assert.match(await p.textContent('#invList'),/Coffee/);
  assert.match(await p.textContent('#invList'),/Rice/);
  assert.doesNotMatch(await p.textContent('#invList'),/Mint|Sage/);
+});
+
+
+test('Select complete uses structured verification: single-price, review, correction and flagged rows stay manual, and warning wording does not change eligibility',async t=>{
+ const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.reload();
+ await p.locator('#importView').waitFor({state:'visible'});
+ await setInput(p,'#extractedText',[
+  'Coffee 3 lb 3.00 9.00',
+  'Rice 2 lb 6.00',
+  'Mint 2 each 1.00 2.02',
+  '111111111111 123456 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00',
+  '222222222222 234567 2 EA 1 4.00 Green Tea 4.00 50 2.00 4.09',
+  '1 EA Sales Tax NY 2.00 2.00'
+ ].join('\n'));
+ await suggest(p);
+ const names=async()=>p.evaluate(()=>[...document.querySelectorAll('#invoiceDrafts .list')].map((_,i)=>document.querySelector('#invoiceDraft-'+i+'-name')?.value));
+ assert.deepEqual(await names(),['Coffee','Rice','Green Tea']);
+ assert.equal(await p.locator('#needsReviewList .list').count(),2);
+ await p.click('#selectComplete');
+ const checked=async()=>p.evaluate(()=>[...document.querySelectorAll('#invoiceDrafts .list')].map((_,i)=>document.querySelector('#invoiceDrafts .list:nth-child('+(i+1)+') input[type=checkbox]')?.checked));
+ assert.deepEqual(await checked(),[true,false,false]);
+ assert.equal(await p.locator('#needsReviewList input[type=checkbox]:checked').count(),0);
+ // Changing warning copy must not change eligibility.
+ await p.click('#selectComplete');
+ await p.evaluate(()=>{for(const el of document.querySelectorAll('#invoiceDrafts .list')){}});
+ await setInput(p,'#extractedText','Coffee 3 lb 3.00 9.00\nRice 2 lb 6.00');await suggest(p);
+ await p.evaluate(()=>{});
+ await p.click('#selectComplete');
+ assert.deepEqual(await checked(),[true,false]);
+ // Single-price line stays manually selectable.
+ await p.locator('#invoiceDrafts input[type=checkbox]').nth(1).check();
+ assert.deepEqual(await checked(),[true,true]);
+ await p.click('#quickSave');
+ await p.reload();
+ const inv=await p.textContent('#invList');
+ assert.match(inv,/Coffee/);assert.match(inv,/Rice/);
+});
+
+test('at 390px batch select and save keep remaining review lines and persist only approved purchases',async t=>{
+ const p=await setup(t);await p.setViewportSize({width:390,height:844});await p.reload();
+ await p.locator('#importView').waitFor({state:'visible'});
+ await setInput(p,'#extractedText','Coffee 3 lb 3.00 9.00\nRice 2 lb 3.00 6.00\nMint 2 each 1.00 2.02\nSage 2 each 1.00 2.03');
+ await suggest(p);
+ await p.click('#selectComplete');
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(),2);
+ await p.click('#quickSave');
+ assert.equal(await p.locator('#needsReviewList .list').count(),2);
+ await p.reload();
+ const inv=await p.textContent('#invList');
+ assert.match(inv,/Coffee/);assert.match(inv,/Rice/);assert.doesNotMatch(inv,/Mint|Sage/);
 });

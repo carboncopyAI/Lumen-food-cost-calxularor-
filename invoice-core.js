@@ -58,16 +58,80 @@
     if(!compatible(found.unit,row.unit))return {id:'',reason:'Match has incompatible units. Verify the invoice.'};
     return {id:found.id,reason:codes.length?'Saved supplier SKU match':'Exact ingredient name match'};
   }
-    const nonProductRe=/\b(?:total[s]?|subtotal|sub\s*total|tax|non[\s-]*taxable|taxable|charge[s]?|surcharge[s]?|fee[s]?|discount[s]?|allowance[s]?|freight|credit[s]?|fuel|totes?|shipping|deposit[s]?|balance|invoice|amount\s+due|payment|summary|page\s+\d|bill\s+to|ship\s+to)\b/i;
   const headerPrefixRe=/^(?:invoice|bill to|ship to|subtotal|sub total|merchandise subtotal|merchandise sub total|total|totals\s+for|final\s+total[s]?|tax|sales tax|shipping|freight|discount|allowance|promo\s+allowance|balance|amount due|payment|credit|date|page|qty|quantity|description|item\s+(?:quantity|qty|description|no\.?|code|#)|upc\b|unit price|extended\s+price|thank you)(?:\s|:|$)/i;
+  const summaryLex=new Set(['total','totals','totale','subtotal','sub','tax','taxable','nontaxable','non','charge','charges','surcharge','surcharges','fee','fees','discount','discounts','allowance','allowances','freight','credit','credits','shipping','deposit','deposits','balance','invoice','amount','due','payment','summary','page','bill','ship','merchandise','final','sales','promo']);
   function matchesCents(qty,rate,total){
     return qty>0&&rate>0&&total>0&&Math.round(qty*rate*100+1e-7)===Math.round(total*100);
+  }
+  // Identity keeps size and variant tokens (2, 2%, 1%) that a fuzzy word overlap would erase.
+  function identityKey(name){
+    return String(name||'').toLowerCase().replace(/[^a-z0-9%]+/g,' ').replace(/\s+/g,' ').trim();
+  }
+  const packNoise=new Set(['lb','lbs','oz','kg','g','ct','ea','each','cs','case','cases','pk','pack','packs','gal','gallon','ml','lt','l','qt','pt','dozen','box','boxes']);
+  // Same product only when the extra words are pack-size noise. A variant token such as 2% stays distinct.
+  function sameProductName(a,b){
+    const ak=identityKey(a),bk=identityKey(b);
+    if(!ak||!bk)return false;
+    if(ak===bk)return true;
+    const at=ak.split(' '),bt=bk.split(' ');
+    const short=at.length<=bt.length?at:bt,long=at.length<=bt.length?bt:at;
+    const rest=long.slice();
+    for(const token of short){
+      const i=rest.indexOf(token);
+      if(i<0)return false;
+      rest.splice(i,1);
+    }
+    return rest.every(token=>packNoise.has(token)||/^\d+$/.test(token));
+  }
+  function summaryWords(text){
+    return identityKey(text).split(' ').filter(w=>w&&!/^\d+$/.test(w));
+  }
+  function isSummaryLabel(text){
+    const words=summaryWords(text);
+    return words.length>0&&words.every(w=>summaryLex.has(w));
+  }
+  function isDepositLabel(name){
+    return /^(?:bottle |keg |container |case )?deposits?$/.test(identityKey(name));
+  }
+  function looksLikePurchase(line){
+    return /\b(?:ea|each|lb|lbs|kg|cs|case|cases|oz|gal|gallon|ml|qt|pt|dozen|floz|fl oz)\b/i.test(line)&&/\d+[.,]\d{2}/.test(line);
+  }
+  function isHeaderLine(line){
+    return !looksLikePurchase(line)&&headerPrefixRe.test(String(line||'').trim());
+  }
+  // Sales-tax and container-deposit charges, including prefixed forms such as
+  // "Sales Tax NY" or "State Bottle Deposit". Product names that merely contain
+  // "tax" or "deposit" (Tax Forms, Deposit Slip Paper) do not match.
+  function isTaxOrDepositCharge(name){
+    let s=identityKey(name).replace(/^(?:\d+\s+)?(?:ea|each|cs|case|lb|lbs)\s+/,'');
+    s=s.replace(/^(?:state|county|city|local)\s+/,'');
+    return /^sales tax(?:\s+[a-z]{2})?$/.test(s)||/^(?:bottle|keg|container|can|case)?\s*deposits?(?:\s+(?:charge|fee))?$/.test(s.trim());
+  }
+  const departmentWords=new Set(['produce','dairy','meat','meats','grocery','groceries','frozen','bakery','deli','seafood','beverage','beverages','dry','perishable','perishables','supplies','paper','chemical','chemicals','poultry','pork','beef','disposables','foodservice','refrigerated','snacks','candy','bread']);
+  // A department/section rollup names a department (optionally with total words)
+  // and carries financial columns, with no product description.
+  function isDepartmentTotal(line){
+    const clean=String(line||'').replace(/[|]/g,' ').replace(/\s+/g,' ').trim();
+    if(/\b(?:ea|each|lb|lbs|kg|cs|case|oz|ct|pk)\b/i.test(clean))return false;
+    if((clean.match(/\d+[.,]\d{2}\b/g)||[]).length<2)return false;
+    const words=clean.toLowerCase().replace(/[^a-z]+/g,' ').trim().split(' ').filter(Boolean);
+    if(!words.some(w=>departmentWords.has(w)))return false;
+    return words.every(w=>departmentWords.has(w)||['total','totals','totale','subtotal','section','dept','department'].includes(w));
   }
   function isNonProductName(name){
     const s=String(name||'').trim();
     if(!/[A-Za-z]{2}/.test(s))return true;
-    if(isInvoiceCharge(s))return true;
-    return nonProductRe.test(s);
+    if(isInvoiceCharge(s)||isDepositLabel(s)||isTaxOrDepositCharge(s))return true;
+    return isSummaryLabel(s);
+  }
+  function stampVerification(row,code,centsMatched){
+    const matched=!!centsMatched;
+    row.verification={code,centsMatched:matched,batchReady:code==='cents'&&matched};
+    return row;
+  }
+  function batchReady(row){
+    const v=row&&row.verification;
+    return !!(v&&v.batchReady===true&&v.centsMatched===true&&v.code==='cents'&&!row.needsReview&&!row.needsCorrection&&!row.edited&&!row.saved&&valid(row)&&Number(row.price)>0);
   }
   function stripTrailingArtifacts(text){
     let s=String(text||'').trim();
@@ -89,14 +153,6 @@
       .replace(/[^A-Za-z0-9)%\/]+$/,'')
       .replace(/\s+/g,' ')
       .trim();
-  }
-  function wordSet(s){
-    return new Set(normKey(s).split(' ').filter(w=>w.length>=2));
-  }
-  function wordJaccard(a,b){
-    if(!a.size||!b.size)return 0;
-    let hit=0;for(const x of a)if(b.has(x))hit++;
-    return hit/(a.size+b.size-hit);
   }
   function isPlausibleText(name,line,allowBrokenPrice){
     const cleaned=cleanProductName(name);
@@ -121,13 +177,13 @@
     if(!isPlausibleText(name,line,false))return null;
     return {name:cleanProductName(name),qty:'',unit:'',price:'',yield:100,sku:'',productId,source:line,
       warning:warning||'Could not verify quantity, unit or price. Check the source text against the photo and enter exact amounts.',
-      approved:false,needsReview:true};
+      approved:false,needsReview:true,verification:{code:'review',centsMatched:false,batchReady:false}};
   }
   function makeCorrection(line,name,warning,productId=''){
     if(!isPlausibleText(name,line,true))return null;
     return {name:cleanProductName(name),qty:'',unit:'',price:'',yield:100,sku:'',productId,source:line,
       warning:warning||'Needs correction: damaged OCR line (identifier, unit, or price). Check original text against the photo and enter exact amounts.',
-      approved:false,needsReview:true,needsCorrection:true};
+      approved:false,needsReview:true,needsCorrection:true,verification:{code:'correction',centsMatched:false,batchReady:false}};
   }
   function extractDamagedName(line){
     const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
@@ -142,7 +198,7 @@
   }
   function correctionCandidate(line,reason){
     const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
-    if(headerPrefixRe.test(clean)||isInvoiceCharge(clean))return null;
+    if(isHeaderLine(clean)||isInvoiceCharge(clean))return null;
     const upc=/^[^0-9]{0,5}(\d{10,14})\s+[=, ]*(\d{4,8})\b/.exec(clean);
     const productId=upc?(upc[1]+':'+upc[2]):'';
     return makeCorrection(line,extractDamagedName(line),reason,productId);
@@ -158,7 +214,7 @@
     if(!front){
       if(upcCodes){
         const rest=upcCodes[3];
-        if(isInvoiceCharge(rest)||nonProductRe.test(rest))return null;
+        if(isInvoiceCharge(rest)||isSummaryLabel(rest)||isHeaderLine(rest))return null;
         if(/\d+[.,]\d{1,2}|\d+\s+\d{2}/.test(rest)&&/[A-Za-z]{3}/.test(rest)){
           const guessName=extractDamagedName(line);
           const hasBrokenFinal=!/\d+[.,]\d{2}\s*$/.test(rest);
@@ -226,11 +282,13 @@
         row.warning=qty+' case(s). Tap the item to enter total weight or count and unit.';
       }
     }
+    const code=!row.unit?(kind==='CS'||kind==='CASE'?'case-open':'unit-unclear'):(kind==='CS'||kind==='CASE'?'case-size':'cents');
+    stampVerification(row,code,true);
     return {row};
   }
   function unresolvedCandidate(line,reason){
     const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
-    if(headerPrefixRe.test(clean)||isInvoiceCharge(clean))return null;
+    if(isHeaderLine(clean)||isInvoiceCharge(clean))return null;
     let guess=clean
       .replace(/^[^A-Za-z]*(?:\d{4,14}\s+)+/,'')
       .replace(/^(?:\d{1,5}(?:\.\d{1,4})?\s+)?(?:EA|EACH|CS|CASE|LB|LBS|KG|OZ|PK|BX|CT)\s+/i,'')
@@ -259,7 +317,10 @@
     const seenExactLines=new Set();
     const seenProductIds=new Map();
     const seenRowNamePrices=new Set();
-    const seenRowWordSets=[];
+    const seenRowIdentities=[];
+    function clearBatch(row){
+      if(row?.verification)row.verification={...row.verification,batchReady:false};
+    }
     function addRow(row,uncertainDup){
       const lineK=normSourceLine(row.source);
       if(seenExactLines.has(lineK))return;
@@ -267,6 +328,7 @@
       if(uncertainDup){
         const note=' Possible duplicate / uncertain identity — verify against the photo.';
         if(!/uncertain identity|Possible duplicate/.test(row.warning))row.warning=(row.warning||'')+note;
+        clearBatch(row);
       }
       const pid=row.productId||'';
       if(pid&&seenProductIds.has(pid)){
@@ -274,13 +336,14 @@
         const note=' Possible duplicate or conflicting reading — verify against the photo.';
         if(prev&&!/Possible duplicate/.test(prev.warning))prev.warning=(prev.warning||'')+note;
         if(!/Possible duplicate/.test(row.warning))row.warning=(row.warning||'')+note;
+        clearBatch(prev);clearBatch(row);
       }else if(pid){
         seenProductIds.set(pid,rows.length);
       }
-      const nameK=normKey(row.name);
+      const nameK=identityKey(row.name);
       if(nameK){
         seenRowNamePrices.add(nameK+'|'+Number(row.price).toFixed(2));
-        seenRowWordSets.push({pid,nameK,w:wordSet(row.name)});
+        seenRowIdentities.push({pid,nameK});
       }
       rows.push(row);
     }
@@ -305,10 +368,10 @@
       // A department rollup has a short department code and a run of
       // financial columns, without a purchase unit or supplier identifier.
       if(/^[^a-z0-9]*final\s+totale?\b/i.test(line)||/^\d{1,3}\s+tots?\s+for\b/i.test(line))continue;
-      if(/^\d{1,3}\s+[a-z]/i.test(line)&&! /\b(?:ea|each|lb|lbs|kg|cs|case|oz|ct|pk)\b/i.test(line)
-        &&(line.match(/\d+[.,]\d{2}\b/g)||[]).length>=3)continue;
-      if(headerPrefixRe.test(line))continue;
+      if(isDepartmentTotal(line))continue;
+      if(isHeaderLine(line))continue;
       if(isInvoiceCharge(line))continue;
+      if(isTaxOrDepositCharge(line.replace(/\s+\$?\d+(?:[.,]\d+)?(?:\s+\$?\d+(?:[.,]\d+)?)*\s*$/,'')))continue;
       const columns=purchaseColumns(line);
       if(columns!==undefined){
         if(columns&&columns.row){addRow(columns.row,uncertainDup);}
@@ -338,9 +401,10 @@
         const packInfo=cases+' '+packed[3]+' × '+perCase+' × '+size+' '+unit+' = '+Number(quantity.toPrecision(12))+' '+unit;
         row={name:packed[1].trim(),qty:Number(quantity.toPrecision(12)),unit,price:total,yield:100,sku,productId:sku?'sku:'+skuKey(sku):'',source:line,
           packInfo,warning:'Explicit pack conversion: '+packInfo+'. Verify the pack size and line total.',approved:false};
+        stampVerification(row,'pack',!!packed[8]);
       }else{
         if(/\b\d+\s*[x×]\s*\d+/i.test(body)){skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);else{const c=correctionCandidate(line);if(c)corrections.push(c);}continue;}
-        let m=double.exec(body),total;
+        let m=double.exec(body),total,centsMatched=false;
         if(m){
           total=number(m[5]);
           if(!matchesCents(Number(m[2]),number(m[4]),total)){
@@ -349,6 +413,7 @@
             if(u)unresolved.push(u);
             continue;
           }
+          centsMatched=true;
         }
         else {m=single.exec(body);if(m)total=number(m[4]);}
         if(!m){
@@ -364,25 +429,37 @@
         if(/(?:\d\s*[x×]\s*\d|\b(?:cs|case|cases|pack|packs|pk|box|boxes)\b)\s*$/i.test(m[1])){skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);continue;}
         const corrected=/^1bs?$/i.test(m[3]);
         row={name:m[1].trim(),qty:Number(m[2]),unit:corrected?'lb':canonicalUnit(m[3]),price:total,yield:100,sku,productId:sku?'sku:'+skuKey(sku):'',source:line,warning:corrected?'Possible OCR correction: '+m[3]+' → lb. Verify this unit against the original.':'',approved:false};
+        stampVerification(row,corrected?'ocr-unit':(centsMatched?'cents':'single'),!corrected&&centsMatched);
       }
+      if(isNonProductName(row.name)){skipped.push(line);continue;}
       if(valid(row))addRow(row,uncertainDup);
       else{skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);else{const c=correctionCandidate(line);if(c)corrections.push(c);}}
     }
     const dedupedUnresolved=[];
     const seenUnresolvedKeys=new Set();
-    const seenUnresolvedWordSets=[];
+    const seenUnresolvedIdentities=[];
+    function idsConflict(a,b){return !!(a&&b&&a!==b);}
+    function sameExactIdentity(pid,nameK,other){
+      if(idsConflict(pid,other.pid))return false;
+      if(pid&&other.pid&&pid===other.pid)return true;
+      return sameProductName(nameK,other.nameK);
+    }
     for(const u of unresolved){
       const lineK=normSourceLine(u.source);
       const pid=u.productId||'';
-      const nameK=normKey(u.name);
+      const nameK=identityKey(u.name);
       const prices=extractPriceTokens(u.source);
       if(pid&&seenProductIds.has(pid))continue;
-      if(nameK&&prices.some(p=>seenRowNamePrices.has(nameK+'|'+p)))continue;
+      // A distinct non-empty product code is a distinct purchase, even when a
+      // shared price token (e.g. a pack column) matches another row's total.
+      if(pid&&seenRowIdentities.some(r=>r.pid&&r.pid!==pid)){
+        // keep: identifiers differ
+      }else if(nameK&&prices.some(p=>seenRowNamePrices.has(nameK+'|'+p)))continue;
       const uKey=pid?('id:'+pid):(nameK?('n:'+nameK+'|'+(prices.at(-1)||'')):('l:'+lineK));
       if(seenUnresolvedKeys.has(uKey)||seenUnresolvedKeys.has('l:'+lineK))continue;
       seenUnresolvedKeys.add(uKey);
       seenUnresolvedKeys.add('l:'+lineK);
-      if(nameK)seenUnresolvedWordSets.push({pid,nameK,w:wordSet(u.name)});
+      if(nameK)seenUnresolvedIdentities.push({pid,nameK});
       dedupedUnresolved.push(u);
     }
     const dedupedCorrections=[];
@@ -390,11 +467,10 @@
     for(const c of corrections){
       const lineK=normSourceLine(c.source);
       const pid=c.productId||'';
-      const nameK=normKey(c.name);
-      const cw=wordSet(c.name);
+      const nameK=identityKey(c.name);
       if(pid&&seenProductIds.has(pid))continue;
-      if(nameK&&seenRowWordSets.some(r=>(!pid||!r.pid||pid===r.pid)&&(r.nameK===nameK||wordJaccard(r.w,cw)>=0.6)))continue;
-      if(nameK&&seenUnresolvedWordSets.some(u=>(!pid||!u.pid||pid===u.pid)&&(u.nameK===nameK||wordJaccard(u.w,cw)>=0.6)))continue;
+      if(nameK&&seenRowIdentities.some(r=>sameExactIdentity(pid,nameK,r)))continue;
+      if(nameK&&seenUnresolvedIdentities.some(u=>sameExactIdentity(pid,nameK,u)))continue;
       const cKey=pid?('id:'+pid):(nameK?('n:'+nameK):('l:'+lineK));
       if(seenCorrKeys.has(cKey)||seenCorrKeys.has('l:'+lineK))continue;
       seenCorrKeys.add(cKey);
@@ -424,5 +500,5 @@
       return line.trim();
     }).filter(Boolean).join('\n');
   }
-  return {canonicalUnit,valid,suggestions,pdfLines,isInvoiceCharge,compatible,matchIngredient,validSku,supplierKey,skuKey,refs,hasRef};
+  return {canonicalUnit,valid,suggestions,pdfLines,isInvoiceCharge,compatible,matchIngredient,validSku,supplierKey,skuKey,refs,hasRef,identityKey,sameProductName,batchReady};
 });

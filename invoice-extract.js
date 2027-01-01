@@ -200,21 +200,16 @@
     if(!parser)return alternate||raw||'';
     const p1=parser.suggestions(raw||''),p2=parser.suggestions(alternate||'');
     const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-    const words=s=>new Set(norm(s).split(' ').filter(w=>w.length>=2));
+    const nameKey=s=>typeof parser.identityKey==='function'?parser.identityKey(s):norm(s);
     const prices=s=>(String(s||'').match(/\d+[.,]\d{2}/g)||[]).map(t=>Number(t.replace(',','.')).toFixed(2));
     const normLine=s=>String(s||'').replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim().replace(/(\d+[.,]\d{2})\s*(?:[;:.,\]\}\)\*#|\-_~=]+|\b[A-Za-z]{1,2}\b)+\s*$/,'$1').toLowerCase();
     const rank={row:3,unresolved:2,correction:1};
     const toEntries=p=>[
-      ...p.rows.map(item=>({kind:'row',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)})),
-      ...(p.unresolved||[]).map(item=>({kind:'unresolved',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)})),
-      ...(p.corrections||[]).map(item=>({kind:'correction',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)}))
+      ...p.rows.map(item=>({kind:'row',item,pid:item.productId||'',nameK:nameKey(item.name),fullK:normLine(item.source),prices:prices(item.source)})),
+      ...(p.unresolved||[]).map(item=>({kind:'unresolved',item,pid:item.productId||'',nameK:nameKey(item.name),fullK:normLine(item.source),prices:prices(item.source)})),
+      ...(p.corrections||[]).map(item=>({kind:'correction',item,pid:item.productId||'',nameK:nameKey(item.name),fullK:normLine(item.source),prices:prices(item.source)}))
     ];
     const e1=toEntries(p1),e2=toEntries(p2),used2=new Set(),outLines=[];
-    function jaccard(a,b){
-      if(!a.size||!b.size)return 0;
-      let hit=0;for(const x of a)if(b.has(x))hit++;
-      return hit/(a.size+b.size-hit);
-    }
     const idConflict=(a,b)=>!!(a.pid&&b.pid&&a.pid!==b.pid);
     function findMatch(a){
       // 1. Exact matching non-empty product identifier (UPC+item or item code)
@@ -232,11 +227,11 @@
           Number(b.item.price)===Number(a.item.price)&&Number(b.item.printedRate||0)===Number(a.item.printedRate||0));
         if(idx>=0)return idx;
       }
-      // 4. Higher-confidence reading vs unresolved/correction of the same row (never across differing non-empty IDs)
+      // 4. Same exact identity only. Fuzzy overlap is not identity: "whole milk" must not absorb "whole milk 2%".
       idx=e2.findIndex((b,i)=>{
         if(used2.has(i)||idConflict(a,b))return false;
         if(a.kind==='row'&&b.kind==='row')return false;
-        const sameName=a.nameK&&b.nameK&&(a.nameK===b.nameK||jaccard(a.w,b.w)>=0.6);
+        const sameName=a.nameK&&b.nameK&&(a.nameK===b.nameK||(typeof parser.sameProductName==='function'&&parser.sameProductName(a.nameK,b.nameK)));
         if(!sameName)return false;
         if(a.kind==='correction'||b.kind==='correction')return true;
         return a.prices.some(p=>b.prices.includes(p));

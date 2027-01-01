@@ -1333,7 +1333,7 @@ test('plausible damaged product lines survive reconcilePasses into corrections w
 
 test('one selection checks complete rows only and saving leaves incomplete items intact',()=>{
  const {ids,engine}=setup();
- ids.get('extractedText').value='Mint 2 each 1.00 2.02\nCoffee 3 lb 9.00\nRice 2 lb 6.00';
+ ids.get('extractedText').value='Mint 2 each 1.00 2.02\nCoffee 3 lb 3.00 9.00\nRice 2 lb 3.00 6.00';
  ids.get('suggestInvoice').onclick();
  assert.equal(ids.get('stageInvoice').disabled,true);
  ids.get('selectComplete').onclick();
@@ -1356,4 +1356,146 @@ test('department totals stay out, damaged pricing stays blank and case count is 
  assert.equal(r.corrections.length,0);assert.equal(r.rows.length,1);
  assert.equal(r.rows[0].caseCountOption,24);
  assert.equal(r.rows[0].qty,'');assert.equal(r.rows[0].unit,'');
+});
+
+test('product names that merely contain summary words stay, while real summary and deposit lines do not',()=>{
+ const kept=[
+  'Total Greek Yogurt 2 each 3.50 7.00',
+  'Balance Bar 6 each 2.00 12.00',
+  'Credit River Cheese 1 lb 8.00 8.00',
+  '000000000201 555201 2 EA 1 8.00 TOTAL GREEK YOGURT 4.00 20.0 3.50 7.00',
+  '000000000401 555401 1 EA 1 3.50 STERNO FUEL 3.50 0.0 3.50 3.50'
+ ];
+ for(const line of kept){
+  const r=InvoiceCore.suggestions(line+'\nTotal Non-Taxable 99.00 99.00\nSUBTOTAL 99.00');
+  assert.equal(r.rows.length,1,line);
+  assert.match(r.rows[0].name,/yogurt|balance bar|credit river|sterno fuel/i);
+ }
+ const dropped=InvoiceCore.suggestions('Bottle deposit 1 each 1.20\nFuel surcharge 1 each 3.50\nTOTAL 4.70\nBalance due 4.70');
+ assert.equal(dropped.rows.length,0);
+ assert.equal(dropped.unresolved.length,0);
+ assert.equal(dropped.corrections.length,0);
+});
+
+test('similar names are not the same product: whole milk does not absorb whole milk 2%',()=>{
+ const text=[
+  'Whole milk 1 gal 4.00 4.00',
+  'WHOLE MILK 2% 1 gal 4.50 4.5'
+ ].join('\n');
+ const parsed=InvoiceCore.suggestions(text);
+ assert.equal(parsed.rows.length,1);
+ assert.equal(InvoiceCore.identityKey(parsed.rows[0].name),'whole milk');
+ const kept=[...parsed.unresolved,...parsed.corrections];
+ assert.equal(kept.length,1);
+ assert.match(kept[0].name,/2%/);
+ assert.equal(InvoiceCore.sameProductName(parsed.rows[0].name,kept[0].name),false);
+
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const pass1='Whole milk 1 gal 4.00 4.00\nWHOLE MILK 2% 1 gal 4.50 4.5';
+ const pass2='Whole milk 2% 1 gal 4.50 4.50';
+ const merged=InvoiceCore.suggestions(extBox.window.InvoiceExtract.reconcilePasses(pass1,pass2,InvoiceCore));
+ const names=merged.rows.map(r=>InvoiceCore.identityKey(r.name));
+ assert.ok(names.includes('whole milk'),names.join('|'));
+ assert.ok(names.some(name=>name.includes('2%')),names.join('|'));
+ assert.equal(InvoiceCore.sameProductName('whole milk','whole milk 2%'),false);
+ assert.equal(InvoiceCore.sameProductName('valley russet potato','valley russet potato 15 lb'),true);
+});
+
+test('verification flags record cents checks instead of relying on warning text',()=>{
+ const cents=InvoiceCore.suggestions('Coffee 3 lb 3.00 9.00');
+ assert.deepEqual(cents.rows[0].verification,{code:'cents',centsMatched:true,batchReady:true});
+ assert.equal(cents.rows[0].warning,'');
+ assert.equal(InvoiceCore.batchReady(cents.rows[0]),true);
+ assert.equal(InvoiceCore.batchReady({...cents.rows[0],edited:true}),false);
+ assert.equal(InvoiceCore.batchReady({...cents.rows[0],saved:true}),false);
+
+ const single=InvoiceCore.suggestions('Coffee 3 lb 9.00');
+ assert.equal(single.rows[0].verification.code,'single');
+ assert.equal(single.rows[0].verification.centsMatched,false);
+ assert.equal(single.rows[0].verification.batchReady,false);
+ assert.equal(single.rows[0].warning,'');
+ assert.equal(InvoiceCore.batchReady(single.rows[0]),false);
+
+ const table=InvoiceCore.suggestions('000000000101 555001 3 EA 1 17.97 SAMPLE APPLES 5.99 40.0 3.50 10.50');
+ assert.equal(table.rows[0].verification.code,'cents');
+ assert.equal(table.rows[0].verification.batchReady,true);
+ assert.equal(table.rows[0].warning,'Check the item and the two prices against the photo.');
+
+ const openCase=InvoiceCore.suggestions('000000000103 555003 2 CS 12 19.00 SAMPLE PEARS 2.33 15.1 10.75 21.50');
+ assert.equal(openCase.rows[0].verification.code,'case-open');
+ assert.equal(openCase.rows[0].verification.centsMatched,true);
+ assert.equal(InvoiceCore.batchReady(openCase.rows[0]),false);
+
+ const mismatch=InvoiceCore.suggestions('Mint 2 each 1.00 2.02');
+ assert.equal(mismatch.rows.length,0);
+ assert.equal(mismatch.unresolved[0].verification.code,'review');
+ assert.equal(InvoiceCore.batchReady(mismatch.unresolved[0]),false);
+
+ const ocr=InvoiceCore.suggestions('Turkey breast 10 1b 48.00');
+ assert.equal(ocr.rows[0].verification.code,'ocr-unit');
+ assert.equal(InvoiceCore.batchReady(ocr.rows[0]),false);
+
+ const pack=InvoiceCore.suggestions('SKU TRK-10 | Turkey breast 2 cases 6 x 5 lb 60.00 120.00');
+ assert.equal(pack.rows[0].verification.code,'pack');
+ assert.equal(pack.rows[0].verification.centsMatched,true);
+ assert.equal(InvoiceCore.batchReady(pack.rows[0]),false);
+});
+
+
+test('department-total filter keeps product lines that start with a quantity and have a missing or misread unit',()=>{
+ for(const line of ['3 PINECREST TURKEY 1B 2.00 6.00 6.00','2 HARBOR SWEET ONIONS 3.75 15.00 15.00','4 SUNRIDGE ROMA TOMATOES E4 3.20 19.20 19.20','1 TOTAL YOGURT 3.00 3.00 3.00']){
+  const r=InvoiceCore.suggestions(line);
+  const kept=[...r.rows,...r.unresolved,...r.corrections];
+  assert.equal(kept.length,1,line+' -> '+JSON.stringify({rows:r.rows.length,unresolved:r.unresolved.length,corrections:r.corrections.length,skipped:r.skippedCount}));
+ }
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const merged=InvoiceCore.suggestions(extBox.window.InvoiceExtract.reconcilePasses('3 PINECREST TURKEY 1B 2.00 6.00 6.00','SUBTOTAL 6.00',InvoiceCore));
+ assert.equal(merged.rows.length+merged.unresolved.length+merged.corrections.length,1);
+ // Recognized department/section totals still stay out.
+ for(const line of ['42 PRODUCE 20.00 25.00 5.00 20.0 4','12 DAIRY TOTAL 20.00 25.00 5.00','3 MEAT 10.00 12.00 2.00','Final Totale 20.00 30.00 50.00','11 Tots for 11 PRODUCE 248.25']){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length+r.unresolved.length+r.corrections.length,0,line);
+ }
+});
+
+test('distinct product codes keep a review item even when a shared price token matches another purchase, in both orders and through reconciliation',()=>{
+ const a='111111111111 123456 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ const b='222222222222 234567 2 EA 1 4.00 Green Tea 4.00 50 2.00 4.09';
+ for(const text of [a+'\n'+b,b+'\n'+a]){
+  const r=InvoiceCore.suggestions(text);
+  assert.equal(r.rows.length,1);
+  assert.equal(r.unresolved.length,1,text);
+  assert.equal(r.unresolved[0].productId,'222222222222:234567');
+  assert.equal(r.unresolved[0].qty,'');assert.equal(r.unresolved[0].price,'');
+  assert.equal(r.unresolved[0].approved,false);
+ }
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ for(const [p1,p2] of [[a,b],[b,a],[a+'\n'+b,b+'\n'+a]]){
+  const m=InvoiceCore.suggestions(extBox.window.InvoiceExtract.reconcilePasses(p1,p2,InvoiceCore));
+  assert.equal(m.rows.length,1);
+  assert.equal(m.unresolved.length,1,p1+' || '+p2);
+  assert.equal(m.unresolved[0].productId,'222222222222:234567');
+ }
+ // Same code read twice still collapses the review duplicate.
+ const same='111111111111 123456 2 EA 1 4.00 Green Tea 4.00 50 2.00 4.09';
+ const dup=InvoiceCore.suggestions(a+'\n'+same);
+ assert.equal(dup.unresolved.length,0);
+});
+
+test('sales tax and bottle deposit charges never become ingredient suggestions or bulk-ready rows',()=>{
+ for(const line of ['1 EA Sales Tax NY 2.00 2.00','1 EA State Bottle Deposit 2.00 2.00','000000009003 900003 1 EA 1 .00 SALES TAX NY .00 .0 2.00 2.00','Sales Tax 2.00','Bottle Deposit 2 EA 0.05 0.10']){
+  const r=InvoiceCore.suggestions(line);
+  const all=[...r.rows,...r.unresolved,...r.corrections];
+  assert.equal(all.length,0,line+' -> '+JSON.stringify(all.map(x=>x.name)));
+ }
+ for(const line of ['Total Yogurt 2 EA 3.00 6.00','Balance Bar 2 EA 3.00 6.00','Deposit Slip Paper 2 EA 3.00 6.00','Tax Forms 1 EA 3.00 3.00']){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+ }
 });
