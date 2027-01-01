@@ -1262,3 +1262,71 @@ test('OCR pass reconciliation prefers verified readings over unresolved ones, pr
  const merged3=InvoiceCore.suggestions(reconcilePasses(conf1,conf2,InvoiceCore));
  assert.ok(merged3.rows.length===0&&merged3.unresolved.length>=1||merged3.rows.some(r=>/conflict|verify/i.test(r.warning)));
 });
+
+
+test('reconcilePasses never collapses distinct non-empty product codes across passes in either order',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {reconcilePasses}=extBox.window.InvoiceExtract;
+
+ const a='111111111111 123456 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ const b='222222222222 234567 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ for(const [r1,r2] of [[a,b],[b,a]]){
+  const parsed=InvoiceCore.suggestions(reconcilePasses(r1,r2,InvoiceCore));
+  assert.equal(parsed.rows.length,2,'expected 2 distinct rows, got '+parsed.rows.length);
+  assert.equal(parsed.rows.reduce((s,x)=>s+x.price,0),4);
+ }
+
+ // Identical IDs agree -> deduplicated to 1
+ const sameId=InvoiceCore.suggestions(reconcilePasses(a,a,InvoiceCore));
+ assert.equal(sameId.rows.length,1);
+
+ // One side has an ID and the other has a missing/damaged ID -> keep both and flag uncertain identity
+ const noId='1 EA Green Tea 2.00 2.00';
+ for(const [r1,r2] of [[a,noId],[noId,a]]){
+  const parsed=InvoiceCore.suggestions(reconcilePasses(r1,r2,InvoiceCore));
+  assert.equal(parsed.rows.length,2);
+  assert.ok(parsed.rows.every(r=>/uncertain identity|possible duplicate/i.test(r.warning)));
+ }
+});
+
+test('plausible damaged product lines survive reconcilePasses into corrections with blank fields while headers and fees stay excluded',()=>{
+ const extSrc=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8');
+ const extBox={window:{InvoiceCore},console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array};
+ require('node:vm').runInNewContext(extSrc,extBox);
+ const {reconcilePasses}=extBox.window.InvoiceExtract;
+
+ const pass1=[
+  'UPC Item No. Qty Unit Description Unit Price Extended Price',
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '0000000010?? 401002 2 C$ 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.5',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15 00',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50',
+  'Ce re EO cee eee CE Ec 10.5',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+ const pass2=[
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 2 CS 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.50',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15.0',
+  'DELIVERY FEE 6.00',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+
+ const merged=InvoiceCore.suggestions(reconcilePasses(pass1,pass2,InvoiceCore));
+ // Romaine + Potato verified (Potato fixed in pass2 so it must NOT duplicate in corrections)
+ assert.equal(merged.rows.length,2);
+ assert.deepEqual(merged.rows.map(r=>r.name),['NORTHVALE ROMAINE HEARTS','VALLEY RUSSET POTATO 15 LB']);
+ // Harbor Sweet Onions stays in corrections once (with blank uncertain fields & original source text)
+ assert.equal(merged.corrections.length,1);
+ assert.match(merged.corrections[0].source,/HARBOR SWEET ONIONS/);
+ assert.equal(merged.corrections[0].qty,'');
+ assert.equal(merged.corrections[0].unit,'');
+ assert.equal(merged.corrections[0].price,'');
+ assert.equal(merged.corrections[0].approved,false);
+ assert.equal(merged.corrections[0].needsCorrection,true);
+ // Zero headers, fees, or gibberish in rows, unresolved, or corrections
+ const allText=[...merged.rows,...merged.unresolved,...merged.corrections].map(x=>x.name+' '+x.source).join(' | ');
+ assert.ok(!/FUEL SURCHARGE|DELIVERY FEE|UPC Item No|Ce re EO/i.test(allText),allText);
+});

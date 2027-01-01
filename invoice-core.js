@@ -70,7 +70,6 @@
     return nonProductRe.test(s);
   }
   function stripTrailingArtifacts(text){
-    // Remove trailing OCR table-border or tax-flag noise after a price (e.g. "10.50 I", "21.50 Bh", "36.00 T", "19.20 -").
     let s=String(text||'').trim();
     s=s.replace(/(\d+[.,]\d{2})\s*(?:[;:.,\]\}\)\*#|\-_~=]+|\b[A-Za-z]{1,2}\b(?:\s+[A-Za-z|]{1,2})?)+\s*$/,'$1');
     return s.trim();
@@ -91,11 +90,20 @@
       .replace(/\s+/g,' ')
       .trim();
   }
-  function isPlausibleProduct(name,line){
+  function wordSet(s){
+    return new Set(normKey(s).split(' ').filter(w=>w.length>=2));
+  }
+  function wordJaccard(a,b){
+    if(!a.size||!b.size)return 0;
+    let hit=0;for(const x of a)if(b.has(x))hit++;
+    return hit/(a.size+b.size-hit);
+  }
+  function isPlausibleText(name,line,allowBrokenPrice){
     const cleaned=cleanProductName(name);
     if(isNonProductName(cleaned))return false;
     const raw=String(line||'').trim();
-    if(!/(?:^|\s)\$?\d{1,5}[.,]\d{2}(?:\s|$|[^\d])/.test(raw))return false;
+    const priceRe=allowBrokenPrice?/(?:^|\s)\$?\d{1,5}(?:[.,]\d{1,2}|\s\d{2})(?:\s|$|[^\d])/:(/(?:^|\s)\$?\d{1,5}[.,]\d{2}(?:\s|$|[^\d])/);
+    if(!priceRe.test(raw))return false;
     const rawNonSpace=raw.replace(/\s+/g,'');
     const rawAlnum=(rawNonSpace.match(/[A-Za-z0-9]/g)||[]).length;
     if(!rawNonSpace.length||rawAlnum/rawNonSpace.length<0.55)return false;
@@ -110,14 +118,35 @@
     return true;
   }
   function makeUnresolved(line,name,warning,productId=''){
-    if(!isPlausibleProduct(name,line))return null;
+    if(!isPlausibleText(name,line,false))return null;
     return {name:cleanProductName(name),qty:'',unit:'',price:'',yield:100,sku:'',productId,source:line,
       warning:warning||'Could not verify quantity, unit or price. Check the source text against the photo and enter exact amounts.',
       approved:false,needsReview:true};
   }
-  // Match a distributor row from both ends. Ignore retail and margin in the middle.
-  // Returns {row} for a verified product row, {unresolved} for a product-like row needing review,
-  // null for a non-product table row (fee/allowance/summary), or undefined if not a distributor table row.
+  function makeCorrection(line,name,warning,productId=''){
+    if(!isPlausibleText(name,line,true))return null;
+    return {name:cleanProductName(name),qty:'',unit:'',price:'',yield:100,sku:'',productId,source:line,
+      warning:warning||'Needs correction: damaged OCR line (identifier, unit, or price). Check original text against the photo and enter exact amounts.',
+      approved:false,needsReview:true,needsCorrection:true};
+  }
+  function extractDamagedName(line){
+    const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
+    // Strip damaged leading codes/qty/unit/pack/extRet and trailing retail/GP%/broken prices.
+    let guess=clean
+      .replace(/^[^A-Za-z]*(?:[\d?]{4,14}\s+)+/,'')
+      .replace(/^(?:\d{1,5}(?:\.\d{1,4})?\s+)?(?:[A-Za-z?$]{1,4}\s+)?(?:\d{1,4}\s+)?(?:\$?\d*[.,]\d{1,2}\s+)?/,'')
+      .replace(/\s+\$?\d+[.,]\d{1,4}(?:\s+\$?\d+(?:[.,]\d{1,2}|\s+\d{2})?)*$/,'')
+      .replace(/\s+\d{1,4}\s+\d{2}$/,'')
+      .replace(/\s+\d+(?:\.\d+)?\s*(?:lb|lbs|oz|kg|g|each|ea|cs|case|cases|pack|packs|pk|box|boxes|x\s*\d+.*)?$/i,'');
+    return cleanProductName(guess);
+  }
+  function correctionCandidate(line,reason){
+    const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
+    if(headerPrefixRe.test(clean)||isInvoiceCharge(clean))return null;
+    const upc=/^[^0-9]{0,5}(\d{10,14})\s+[=, ]*(\d{4,8})\b/.exec(clean);
+    const productId=upc?(upc[1]+':'+upc[2]):'';
+    return makeCorrection(line,extractDamagedName(line),reason,productId);
+  }
   function purchaseColumns(line){
     const clean=stripTrailingArtifacts(line.replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim());
     const upcCodes=/^[^0-9]{0,5}(\d{10,14})\s+[=, ]*(\d{4,8})\s+(.+)$/i.exec(clean);
@@ -130,10 +159,17 @@
       if(upcCodes){
         const rest=upcCodes[3];
         if(isInvoiceCharge(rest)||nonProductRe.test(rest))return null;
-        if(/\d+[.,]\d{2}/.test(rest)&&/[A-Za-z]{3}/.test(rest)){
-          const guessName=rest.replace(/^[^A-Za-z]*/,'').replace(/\s+\$?\d*[.,]\d{2}.*$/,'');
+        if(/\d+[.,]\d{1,2}|\d+\s+\d{2}/.test(rest)&&/[A-Za-z]{3}/.test(rest)){
+          const guessName=extractDamagedName(line);
+          const hasBrokenFinal=!/\d+[.,]\d{2}\s*$/.test(rest);
+          if(hasBrokenFinal){
+            const c=makeCorrection(line,guessName,'Needs correction: damaged quantity, unit, or final price. Check original text against the photo.',productId);
+            if(c)return {correction:c};
+          }
           const u=makeUnresolved(line,guessName,'Quantity or unit could not be read cleanly. Enter exact values from the photo.',productId);
           if(u)return {unresolved:u};
+          const c=makeCorrection(line,guessName,'Needs correction: damaged quantity, unit, or final price. Check original text against the photo.',productId);
+          if(c)return {correction:c};
         }
         return null;
       }
@@ -159,10 +195,10 @@
     name=cleanProductName(name);
     if(isNonProductName(name))return null;
     if(!pair||qty<=0){
-      if(/\d+[.,]\d{2}/.test(front[3])){
-        const u=makeUnresolved(line,name,'Unit price and extended total could not both be verified. Check the photo and enter exact amounts.',productId);
-        if(u)return {unresolved:u};
-      }
+      const u=makeUnresolved(line,name,'Unit price and extended total could not both be verified. Check the photo and enter exact amounts.',productId);
+      if(u)return {unresolved:u};
+      const c=makeCorrection(line,name,'Needs correction: broken or unreadable final price. Check original text against the photo.',productId);
+      if(c)return {correction:c};
       return null;
     }
     const rate=Number(pair[2].replace(',','.')),price=Number(pair[3].replace(',','.'));
@@ -214,16 +250,20 @@
     return words.every(w=>charge.has(w)||context.has(w)||filler.has(w));
   }
   function suggestions(text) {
-    const rows=[], unresolved=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
+    const rows=[], unresolved=[], corrections=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
     let truncated=input.length>200000||lines.length>1500;
     const seenExactLines=new Set();
     const seenProductIds=new Map();
     const seenRowNamePrices=new Set();
-    function addRow(row){
+    const seenRowWordSets=[];
+    function addRow(row,uncertainDup){
       const lineK=normSourceLine(row.source);
-      // Only deduplicate verbatim duplicates of the same source line (ignoring trailing OCR border noise).
       if(seenExactLines.has(lineK))return;
       seenExactLines.add(lineK);
+      if(uncertainDup){
+        const note=' Possible duplicate / uncertain identity — verify against the photo.';
+        if(!/uncertain identity|Possible duplicate/.test(row.warning))row.warning=(row.warning||'')+note;
+      }
       const pid=row.productId||'';
       if(pid&&seenProductIds.has(pid)){
         const prev=rows[seenProductIds.get(pid)];
@@ -234,11 +274,14 @@
         seenProductIds.set(pid,rows.length);
       }
       const nameK=normKey(row.name);
-      if(nameK)seenRowNamePrices.add(nameK+'|'+Number(row.price).toFixed(2));
+      if(nameK){
+        seenRowNamePrices.add(nameK+'|'+Number(row.price).toFixed(2));
+        seenRowWordSets.push({pid,nameK,w:wordSet(row.name)});
+      }
       rows.push(row);
     }
     for (const raw of lines.slice(0,1500)) {
-      const line=raw.replace(/\u00a0/g,' ').trim().replace(/[\t ]+/g,' ');
+      let line=raw.replace(/\u00a0/g,' ').trim().replace(/[\t ]+/g,' ');
       if(!line)continue;
       if(rows.length>=100){truncated=true;break;}
       if(line.length>260){skipped.push(line.slice(0,260)+'…');continue;}
@@ -250,12 +293,18 @@
         skipped.push(line);
         continue;
       }
+      let uncertainDup=false;
+      if(/^UNCERTAIN_DUP\s*\|\s*/i.test(line)){
+        uncertainDup=true;
+        line=line.replace(/^UNCERTAIN_DUP\s*\|\s*/i,'').trim();
+      }
       if(headerPrefixRe.test(line))continue;
       if(isInvoiceCharge(line))continue;
       const columns=purchaseColumns(line);
       if(columns!==undefined){
-        if(columns&&columns.row){addRow(columns.row);}
+        if(columns&&columns.row){addRow(columns.row,uncertainDup);}
         else if(columns&&columns.unresolved){unresolved.push(columns.unresolved);skipped.push(line);}
+        else if(columns&&columns.correction){corrections.push(columns.correction);skipped.push(line);}
         else if(columns===null){if(!isNonProductName(line))skipped.push(line);}
         continue;
       }
@@ -274,13 +323,14 @@
           skipped.push(line);
           const reason=packed[8]&&!matchesCents(cases,number(packed[7]),total)?'Case quantity × rate does not match the printed total. Check the photo and enter exact amounts.':'';
           const u=unresolvedCandidate(line,reason);if(u)unresolved.push(u);
+          else{const c=correctionCandidate(line);if(c)corrections.push(c);}
           continue;
         }
         const packInfo=cases+' '+packed[3]+' × '+perCase+' × '+size+' '+unit+' = '+Number(quantity.toPrecision(12))+' '+unit;
         row={name:packed[1].trim(),qty:Number(quantity.toPrecision(12)),unit,price:total,yield:100,sku,productId:sku?'sku:'+skuKey(sku):'',source:line,
           packInfo,warning:'Explicit pack conversion: '+packInfo+'. Verify the pack size and line total.',approved:false};
       }else{
-        if(/\b\d+\s*[x×]\s*\d+/i.test(body)){skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);continue;}
+        if(/\b\d+\s*[x×]\s*\d+/i.test(body)){skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);else{const c=correctionCandidate(line);if(c)corrections.push(c);}continue;}
         let m=double.exec(body),total;
         if(m){
           total=number(m[5]);
@@ -292,31 +342,57 @@
           }
         }
         else {m=single.exec(body);if(m)total=number(m[4]);}
-        if(!m){if(/\d+\.\d{2}\s*$/.test(body)){skipped.push(line);const u=unresolvedCandidate(line);}continue;}
+        if(!m){
+          if(/\d+[.,]\d{2}\s*$/.test(body)){
+            skipped.push(line);
+            const u=unresolvedCandidate(line);if(u)unresolved.push(u);
+          }else{
+            const c=correctionCandidate(line);
+            if(c){corrections.push(c);skipped.push(line);}
+          }
+          continue;
+        }
         if(/(?:\d\s*[x×]\s*\d|\b(?:cs|case|cases|pack|packs|pk|box|boxes)\b)\s*$/i.test(m[1])){skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);continue;}
         const corrected=/^1bs?$/i.test(m[3]);
         row={name:m[1].trim(),qty:Number(m[2]),unit:corrected?'lb':canonicalUnit(m[3]),price:total,yield:100,sku,productId:sku?'sku:'+skuKey(sku):'',source:line,warning:corrected?'Possible OCR correction: '+m[3]+' → lb. Verify this unit against the original.':'',approved:false};
       }
-      if(valid(row))addRow(row);
-      else{skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);}
+      if(valid(row))addRow(row,uncertainDup);
+      else{skipped.push(line);const u=unresolvedCandidate(line);if(u)unresolved.push(u);else{const c=correctionCandidate(line);if(c)corrections.push(c);}}
     }
     const dedupedUnresolved=[];
     const seenUnresolvedKeys=new Set();
+    const seenUnresolvedWordSets=[];
     for(const u of unresolved){
       const lineK=normSourceLine(u.source);
       const pid=u.productId||'';
       const nameK=normKey(u.name);
       const prices=extractPriceTokens(u.source);
-      // Suppress unresolved duplicate only when a verified row matches the same productId OR same (name, price).
       if(pid&&seenProductIds.has(pid))continue;
       if(nameK&&prices.some(p=>seenRowNamePrices.has(nameK+'|'+p)))continue;
       const uKey=pid?('id:'+pid):(nameK?('n:'+nameK+'|'+(prices.at(-1)||'')):('l:'+lineK));
       if(seenUnresolvedKeys.has(uKey)||seenUnresolvedKeys.has('l:'+lineK))continue;
       seenUnresolvedKeys.add(uKey);
       seenUnresolvedKeys.add('l:'+lineK);
+      if(nameK)seenUnresolvedWordSets.push({pid,nameK,w:wordSet(u.name)});
       dedupedUnresolved.push(u);
     }
-    return {rows,unresolved:dedupedUnresolved,skipped:skipped.slice(0,100),skippedCount:skipped.length,truncated};
+    const dedupedCorrections=[];
+    const seenCorrKeys=new Set();
+    for(const c of corrections){
+      const lineK=normSourceLine(c.source);
+      const pid=c.productId||'';
+      const nameK=normKey(c.name);
+      const cw=wordSet(c.name);
+      if(pid&&seenProductIds.has(pid))continue;
+      if(nameK&&seenRowWordSets.some(r=>(!pid||!r.pid||pid===r.pid)&&(r.nameK===nameK||wordJaccard(r.w,cw)>=0.6)))continue;
+      if(nameK&&seenUnresolvedWordSets.some(u=>(!pid||!u.pid||pid===u.pid)&&(u.nameK===nameK||wordJaccard(u.w,cw)>=0.6)))continue;
+      const cKey=pid?('id:'+pid):(nameK?('n:'+nameK):('l:'+lineK));
+      if(seenCorrKeys.has(cKey)||seenCorrKeys.has('l:'+lineK))continue;
+      seenCorrKeys.add(cKey);
+      seenCorrKeys.add('l:'+lineK);
+      dedupedCorrections.push(c);
+    }
+    return {rows,unresolved:dedupedUnresolved,corrections:dedupedCorrections,skipped:skipped.slice(0,100),skippedCount:skipped.length,truncated};
   }
   // Reassemble positioned PDF glyph runs by baseline. This preserves visual columns
   // better than blindly concatenating all PDF text runs in stream order.

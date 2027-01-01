@@ -1701,3 +1701,67 @@ test('distinct purchases sharing a name or UPC and exact-cent mismatches behave 
  assert.equal(await p.inputValue('#needsReview-0-price'), '');
  assert.equal(await p.locator('#needsReviewList input[type=checkbox]').isDisabled(), true);
 });
+
+
+test('end-to-end pass reconciliation preserves distinct UPCs and surfaces damaged products in Needs correction without headers or fees', async t => {
+ const p = await setup(t); await p.click('#tabImport');
+
+ // 1. Lumen two-code repro in both pass orders through InvoiceExtract.reconcilePasses
+ const a = '111111111111 123456 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ const b = '222222222222 234567 1 EA 1 4.00 Green Tea 4.00 50 2.00 2.00';
+ for (const [r1, r2] of [[a, b], [b, a]]) {
+  const merged = await p.evaluate(({ r1, r2 }) => window.InvoiceExtract.reconcilePasses(r1, r2, window.InvoiceCore), { r1, r2 });
+  await setInput(p, '#extractedText', merged);
+  await suggest(p);
+  assert.equal(await p.locator('#invoiceDrafts .list').count(), 2);
+  assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$4\.00/);
+ }
+
+ // 2. Pass 1 damaged + Pass 2 partially fixed -> verified rows + Needs correction (no headers/fees)
+ const pass1 = [
+  'UPC Item No. Qty Unit Description Unit Price Extended Price',
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '0000000010?? 401002 2 C$ 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.5',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15 00',
+  '000000009001 900001 1 EA 1 .00 FUEL SURCHARGE .00 .0 8.50 8.50',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+ const pass2 = [
+  '000000001001 401001 3 EA 1 17.97 NORTHVALE ROMAINE HEARTS 5.99 40.0 3.50 10.50',
+  '000000001002 401002 2 CS 15 35.00 VALLEY RUSSET POTATO 15 LB 2.33 38.6 10.75 21.50',
+  '000000001004 401004 4 ?? 1 23.96 HARBOR SWEET ONIONS 5.99 37.4 3.75 15.0',
+  'DELIVERY FEE 6.00',
+  'SUBTOTAL 47.00'
+ ].join('\n');
+ const merged2 = await p.evaluate(({ pass1, pass2 }) => window.InvoiceExtract.reconcilePasses(pass1, pass2, window.InvoiceCore), { pass1, pass2 });
+ await setInput(p, '#extractedText', merged2);
+ await suggest(p);
+
+ assert.equal(await p.locator('#invoiceDrafts .list').count(), 2);
+ assert.equal(await p.isVisible('#needsCorrectionSection'), true);
+ assert.equal(await p.locator('#needsCorrectionList .list').count(), 1);
+ const corrText = await p.textContent('#needsCorrectionList');
+ assert.match(corrText, /HARBOR SWEET ONIONS/);
+ assert.match(corrText, /Read from photo:.*000000001004/);
+ assert.ok(!/FUEL SURCHARGE|DELIVERY FEE|UPC Item No/i.test(corrText));
+ assert.equal(await p.inputValue('#needsCorrection-0-qty'), '');
+ assert.equal(await p.inputValue('#needsCorrection-0-unit'), '');
+ assert.equal(await p.inputValue('#needsCorrection-0-price'), '');
+ const corrCheck = p.locator('#needsCorrectionList input[type=checkbox]');
+ assert.equal(await corrCheck.isDisabled(), true);
+
+ // Complete correction item and explicitly approve into searchable Ingredients
+ await p.fill('#needsCorrection-0-qty', '4');
+ await p.selectOption('#needsCorrection-0-unit', 'each');
+ await p.fill('#needsCorrection-0-price', '15.00');
+ assert.equal(await corrCheck.isDisabled(), false);
+ await corrCheck.check();
+ await p.click('#stageInvoice');
+ assert.match(await p.textContent('#ingredientReceipt'), /added to Ingredients/);
+ await p.click('#tabInv');
+ await p.fill('#search', 'sweet onions');
+ const invText = await p.textContent('#invList');
+ assert.match(invText, /HARBOR SWEET ONIONS/);
+ assert.match(invText, /\$15\.00/);
+ assert.match(invText, /\$3\.75 \/ each/);
+});

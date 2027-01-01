@@ -194,8 +194,8 @@
     return zoom;
   }
   // Reconcile two OCR passes of the same page.
-  // Prefers verified readings over unresolved readings, preserves distinct purchases sharing a name,
-  // and flags conflicting verified readings of the same product identifier.
+  // Never collapses differing non-empty product IDs; flags uncertain identity when one side lacks an ID;
+  // prefers verified readings over unresolved/correction readings; retains plausible damaged product lines.
   function reconcilePasses(raw,alternate,parser){
     if(!parser)return alternate||raw||'';
     const p1=parser.suggestions(raw||''),p2=parser.suggestions(alternate||'');
@@ -203,9 +203,11 @@
     const words=s=>new Set(norm(s).split(' ').filter(w=>w.length>=2));
     const prices=s=>(String(s||'').match(/\d+[.,]\d{2}/g)||[]).map(t=>Number(t.replace(',','.')).toFixed(2));
     const normLine=s=>String(s||'').replace(/[|‘’“”"'!°§\[\]{}—–]/g,' ').replace(/\s+/g,' ').trim().replace(/(\d+[.,]\d{2})\s*(?:[;:.,\]\}\)\*#|\-_~=]+|\b[A-Za-z]{1,2}\b)+\s*$/,'$1').toLowerCase();
+    const rank={row:3,unresolved:2,correction:1};
     const toEntries=p=>[
       ...p.rows.map(item=>({kind:'row',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)})),
-      ...(p.unresolved||[]).map(item=>({kind:'unresolved',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)}))
+      ...(p.unresolved||[]).map(item=>({kind:'unresolved',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)})),
+      ...(p.corrections||[]).map(item=>({kind:'correction',item,pid:item.productId||'',nameK:norm(item.name),w:words(item.name),fullK:normLine(item.source),prices:prices(item.source)}))
     ];
     const e1=toEntries(p1),e2=toEntries(p2),used2=new Set(),outLines=[];
     function jaccard(a,b){
@@ -213,29 +215,31 @@
       let hit=0;for(const x of a)if(b.has(x))hit++;
       return hit/(a.size+b.size-hit);
     }
+    const idConflict=(a,b)=>!!(a.pid&&b.pid&&a.pid!==b.pid);
     function findMatch(a){
-      // 1. Exact product identifier (UPC+item or item code)
+      // 1. Exact matching non-empty product identifier (UPC+item or item code)
       if(a.pid){
         const idx=e2.findIndex((b,i)=>!used2.has(i)&&b.pid===a.pid);
         if(idx>=0)return idx;
       }
-      // 2. Exact normalized full line
-      let idx=e2.findIndex((b,i)=>!used2.has(i)&&b.fullK===a.fullK);
+      // 2. Exact normalized full line (never across differing non-empty IDs)
+      let idx=e2.findIndex((b,i)=>!used2.has(i)&&!idConflict(a,b)&&b.fullK===a.fullK);
       if(idx>=0)return idx;
-      // 3. Same verified purchase terms (name + qty + unit + price)
+      // 3. Same verified purchase terms (never across differing non-empty IDs)
       if(a.kind==='row'){
-        idx=e2.findIndex((b,i)=>!used2.has(i)&&b.kind==='row'&&b.nameK===a.nameK&&
+        idx=e2.findIndex((b,i)=>!used2.has(i)&&!idConflict(a,b)&&b.kind==='row'&&b.nameK===a.nameK&&
           String(b.item.qty)===String(a.item.qty)&&b.item.unit===a.item.unit&&
           Number(b.item.price)===Number(a.item.price)&&Number(b.item.printedRate||0)===Number(a.item.printedRate||0));
         if(idx>=0)return idx;
       }
-      // 4. Verified vs unresolved of the same row (high name similarity + shared price token, no conflicting pids)
+      // 4. Higher-confidence reading vs unresolved/correction of the same row (never across differing non-empty IDs)
       idx=e2.findIndex((b,i)=>{
-        if(used2.has(i)||b.kind===a.kind)return false;
-        if(a.pid&&b.pid&&a.pid!==b.pid)return false;
+        if(used2.has(i)||idConflict(a,b))return false;
+        if(a.kind==='row'&&b.kind==='row')return false;
         const sameName=a.nameK&&b.nameK&&(a.nameK===b.nameK||jaccard(a.w,b.w)>=0.6);
-        const sharedPrice=a.prices.some(p=>b.prices.includes(p));
-        return sameName&&sharedPrice;
+        if(!sameName)return false;
+        if(a.kind==='correction'||b.kind==='correction')return true;
+        return a.prices.some(p=>b.prices.includes(p));
       });
       return idx;
     }
@@ -244,14 +248,17 @@
       if(j<0){outLines.push(a.item.source);continue;}
       used2.add(j);
       const b=e2[j];
-      if(a.kind==='row'&&b.kind==='unresolved'){outLines.push(a.item.source);}
-      else if(a.kind==='unresolved'&&b.kind==='row'){outLines.push(b.item.source);}
+      if(rank[a.kind]>rank[b.kind]){outLines.push(a.item.source);}
+      else if(rank[b.kind]>rank[a.kind]){outLines.push(b.item.source);}
       else if(a.kind==='row'&&b.kind==='row'){
+        const oneMissingId=Boolean(a.pid)!==Boolean(b.pid);
         const sameTerms=String(a.item.qty)===String(b.item.qty)&&a.item.unit===b.item.unit&&Number(a.item.price)===Number(b.item.price);
-        if(sameTerms){
+        if(oneMissingId){
+          // One side lacks a product ID: keep both and flag uncertain identity instead of silently collapsing.
+          outLines.push('UNCERTAIN_DUP | '+a.item.source,'UNCERTAIN_DUP | '+b.item.source);
+        }else if(sameTerms){
           outLines.push(parser.valid(b.item)&&!parser.valid(a.item)?b.item.source:a.item.source);
         }else if(a.pid&&b.pid&&a.pid===b.pid){
-          // Conflicting verified readings for the same product code on the same page: never silently trust either.
           outLines.push('CONFLICT | '+a.item.source+' || '+b.item.source);
         }else{
           outLines.push(a.item.source,b.item.source);
@@ -261,7 +268,6 @@
       }
     }
     e2.forEach((b,i)=>{if(!used2.has(i))outLines.push(b.item.source);});
-    // Preserve non-product metadata lines (subtotal, totals-page markers) from the stronger pass.
     const metaSource=(p2.rows.length>=p1.rows.length?(alternate||raw):(raw||alternate))||'';
     const metaLines=metaSource.split(/\r?\n/).map(l=>l.trim()).filter(l=>/^(?:subtotal|sub\s*total|merchandise\s+sub\s*total|final\s+totals?|total\s+non[\s-]*taxable|total\s+taxable|totals\s+for)\b/i.test(l));
     return [...outLines,...metaLines].join('\n');
