@@ -287,7 +287,9 @@
       const line=kept.map(w=>w.text).join(' ').trim();
       if(line)out.push(line);
     }
-    return [...out,...meta].join('\n');
+    // Keep an explicit Lot header so later parsing knows the leading column is not an identifier.
+    const lotHeader=headerIdx>=0&&rows[headerIdx].words.some(w=>/^lot$/i.test(w.text.trim()))?fulls[headerIdx]:'';
+    return [...(lotHeader?[lotHeader]:[]),...out,...meta].join('\n');
   }
   function pickPassText(data,parser){
     const raw=data&&data.text||'';
@@ -353,7 +355,15 @@
   // Reconcile two OCR passes of the same page.
   // Never collapses differing non-empty product IDs; flags uncertain identity when one side lacks an ID;
   // prefers verified readings over unresolved/correction readings; retains plausible damaged product lines.
+  const lotHeaderOf=t=>String(t||'').split(/\r?\n/).map(l=>l.trim()).find(l=>/^lot\b/i.test(l)&&/\b(qty|quantity|unit|description|desc)\b/i.test(l))||'';
   function reconcilePasses(raw,alternate,parser){
+    const merged=reconcilePassLines(raw,alternate,parser);
+    // Keep an explicit Lot header so later parsing does not read the lot number as a product identifier.
+    const header=lotHeaderOf(raw)||lotHeaderOf(alternate);
+    if(!header||lotHeaderOf(merged))return merged;
+    return header+(merged?'\n'+merged:'');
+  }
+  function reconcilePassLines(raw,alternate,parser){
     if(!parser)return alternate||raw||'';
     const p1=parser.suggestions(raw||''),p2=parser.suggestions(alternate||'');
     const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();

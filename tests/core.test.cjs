@@ -1720,3 +1720,20 @@ require("../experiments/invoice-assist/assist.test.cjs");
 require("../experiments/invoice-assist/connect.test.cjs");
 require("../experiments/invoice-assist/session.test.cjs");
 require("../experiments/invoice-assist/review2.test.cjs");
+
+test('a leading Lot column is not product identity, so physical rows survive reconciliation in both orders',async()=>{
+ const H='Lot Qty Unit Description Rate Extended';
+ const P='481516 3 EA Pears 2.40 7.xx', A='481516 3 EA Apples 2.40 7.20';
+ for(const lines of [[P,A],[A,P]]){
+  const out=await syntheticSplitBox([H,...lines],[H,...lines]).extract([syntheticPhoto()]);
+  const s=InvoiceCore.suggestions(out.text);
+  const label=lines.join(' | ')+' -> '+JSON.stringify(out.text);
+  const apples=s.rows.filter(x=>/apples/i.test(x.name));
+  assert.equal(apples.length,1,label);
+  assert.equal(InvoiceCore.batchReady(apples[0]),true,label);
+  const pears=[...s.rows,...(s.unresolved||[]),...(s.corrections||[])].filter(x=>/pears/i.test(x.name+' '+x.source));
+  assert.equal(pears.length,1,label);
+  assert.equal(s.rows.filter(x=>/pears/i.test(x.name)&&InvoiceCore.batchReady(x)).length,0,label);
+  assert.notEqual(apples[0].productId,'481516',label);
+ }
+});

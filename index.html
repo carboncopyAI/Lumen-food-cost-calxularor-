@@ -785,10 +785,11 @@ function assistRowIdentity(src){
  const out={};
  const cols=((src&&src.columns)||[]).map(c=>String(c||'').toLowerCase().trim());
  const cells=(src&&src.cells)||[];
- if(cols.length&&cols.length===cells.length){
+ if(cols.length){
   cols.forEach((l,i)=>{const k=assistIdLabel(l),v=String(cells[i]||'').trim();if(k&&/^\d{4,14}$/.test(v)&&!out[k])out[k]=v;});
   if(out.upc||out.item)return out;
-  if(cols.some(l=>assistIdLabel(l)))return out;
+  // Columns are known and none is a product identifier (e.g. a leading Lot): no leading-digit fallback.
+  if(cols.includes('lot'))return out;
  }
  const line=String((src&&src.line)||cells.join(' ')||(src&&src.evidence&&src.evidence[0])||'').trim();
  const m=/^(\d{8,14})\s+(\d{4,8})\b/.exec(line)||null;

@@ -159,6 +159,16 @@ function unclearRows(rows, localText, parser){
   }
   return rows.filter(r=>{
     const joined=r.cells.join(' ').trim();
+    const cols=(r.columns||[]).map(c=>String(c).toLowerCase());
+    const lotOnly=cols.includes('lot')&&!cols.some(c=>/^(upc|item|item no|item number|item code|sku|code)$/.test(c));
+    if(lotOnly){
+      // Lot is not identity: match the verified purchase by its description on this physical row.
+      const di=cols.indexOf('description');
+      const desc=String(di>=0?r.cells[di]||'':'').toLowerCase().trim();
+      const key=[...nameCounts.keys()].find(n=>n===desc||(desc&&n&&desc.includes(n)));
+      if(key){const left=nameCounts.get(key)||0;if(left>0){nameCounts.set(key,left-1);return false;}}
+      return true;
+    }
     const code=(/^(?:\d{8,14}\s+)?(\d{4,8})\b/.exec(joined)||[])[1];
     if(code){
       const left=counts.get(code)||0;

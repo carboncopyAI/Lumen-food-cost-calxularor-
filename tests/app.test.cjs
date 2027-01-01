@@ -2548,3 +2548,35 @@ test('help never targets a draft through a lot number or a shared UPC with a dif
   assert.equal(Number(assistBySource(after, '222222').price), 7.2, JSON.stringify(after));
  }
 });
+
+test('at 390px a leading Lot column keeps Pears recoverable and help never copies across rows, in both orders', { timeout: 180000 }, async t => {
+ const H = 'Lot Qty Unit Description Rate Extended';
+ const P = '481516 3 EA Pears 2.40 7.xx', A = '481516 3 EA Apples 2.40 7.20';
+ for (const lines of [[P, A], [A, P]]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await assistColumnStub(p, H, lines, lines);
+  await assistScan(p);
+  const label = lines.join(' | ');
+  const before = await assistFullState(p);
+  const apples = before.filter(r => /apples/i.test(r.name));
+  const pears = before.filter(r => /pears/i.test(r.name) || /Pears/.test(r.source));
+  assert.equal(apples.length, 1, label + ' ' + JSON.stringify(before));
+  assert.equal(pears.length, 1, label + ' Pears missing ' + JSON.stringify(before) + ' ' + JSON.stringify(await p.inputValue('#extractedText')));
+  assert.equal(before.length, 2, label + ' ' + JSON.stringify(before));
+  assert.ok(before.every(r => !r.approved));
+  let results = '';
+  if (await p.locator('#assistPanel').isVisible()) {
+   await p.click('#assistHelp');
+   await p.waitForFunction(() => document.querySelector('#assistResults').children.length > 0, {}, { timeout: 10000 });
+   results = await p.textContent('#assistResults');
+  }
+  assert.doesNotMatch(results, /Apples/, label + ' verified Apples offered as help: ' + results);
+  // Handler with the boxed Apples candidate must not overwrite Pears.
+  await p.evaluate(() => {
+   window.LumenAssistPreview.apply({ id: 'p1r2', state: 'candidate', preview: { name: 'Apples', qty: 3, unit: 'each', total: 7.2 } }, { id: 'p1r2', cells: ['481516', '3', 'EA', 'Apples', '2.40', '7.20'], columns: ['lot', 'qty', 'unit', 'description', 'rate', 'extended'], line: '481516 3 EA Apples 2.40 7.20' });
+  });
+  const after = await assistFullState(p);
+  assert.deepEqual(after, before, label + ' ' + JSON.stringify({ before, after, status: await p.textContent('#assistStatus') }));
+ }
+});

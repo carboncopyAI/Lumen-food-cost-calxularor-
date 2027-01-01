@@ -388,6 +388,9 @@
   function suggestions(text) {
     let rows=[];const unresolved=[], corrections=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
     let truncated=input.length>200000||lines.length>1500;
+    // A column explicitly labeled Lot is not a product identifier.
+    const lotLeading=lines.some(l=>/^\s*lot\b/i.test(l)&&/\b(qty|quantity|unit|description|desc)\b/i.test(l));
+    const dropLot=line=>lotLeading?String(line).replace(/^(\s*)\d{4,14}\s+(?=\d)/,'$1'):line;
     const seenExactLines=new Set();
     const seenProductIds=new Map();
     const seenRowNamePrices=new Set();
@@ -453,7 +456,8 @@
       if(isHeaderLine(line))continue;
       if(isInvoiceCharge(line))continue;
       if(isTaxOrDepositCharge(line.replace(/\s+\$?\d+(?:[.,]\d+)?(?:\s+\$?\d+(?:[.,]\d+)?)*\s*$/,'')))continue;
-      const columns=purchaseColumns(line);
+      const columns=purchaseColumns(dropLot(line));
+      if(columns&&lotLeading){for(const k of ['row','unresolved','correction'])if(columns[k]){columns[k].source=line;columns[k].productId='';}}
       if(columns!==undefined){
         if(columns&&columns.row){addRow(columns.row,uncertainDup);}
         else if(columns&&columns.unresolved){unresolved.push(columns.unresolved);skipped.push(line);}
