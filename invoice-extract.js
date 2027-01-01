@@ -287,7 +287,9 @@
       const line=kept.map(w=>w.text).join(' ').trim();
       if(line)out.push(line);
     }
-    return [...out,...meta].join('\n');
+    // Keep an explicit Lot header so later parsing knows the leading column is not an identifier.
+    const lotHeader=headerIdx>=0&&rows[headerIdx].words.some(w=>/^lot$/i.test(w.text.trim()))?fulls[headerIdx]:'';
+    return [...(lotHeader?[lotHeader]:[]),...out,...meta].join('\n');
   }
   function pickPassText(data,parser){
     const raw=data&&data.text||'';
@@ -353,7 +355,32 @@
   // Reconcile two OCR passes of the same page.
   // Never collapses differing non-empty product IDs; flags uncertain identity when one side lacks an ID;
   // prefers verified readings over unresolved/correction readings; retains plausible damaged product lines.
+  const lotHeaderOf=t=>String(t||'').split(/\r?\n/).map(l=>l.trim()).find(l=>/^lot\b/i.test(l)&&/\b(qty|quantity|unit|description|desc)\b/i.test(l))||'';
   function reconcilePasses(raw,alternate,parser){
+    const merged=reconcilePassLines(raw,alternate,parser);
+    // Keep an explicit Lot header so later parsing does not read the lot number as a product identifier.
+    // Keep table headers (Lot, Item, ...) in place so later parsing knows which columns each table has.
+    const isHeader=l=>/^(lot|item|upc)\b/i.test(l)&&/\b(qty|quantity|unit|description|desc)\b/i.test(l)&&!/\d+[.,]\d{2}/.test(l);
+    const source=[raw,alternate].map(t=>String(t||'')).sort((a,b)=>b.split(/\r?\n/).filter(l=>isHeader(l.trim())).length-a.split(/\r?\n/).filter(l=>isHeader(l.trim())).length)[0];
+    const headers=source.split(/\r?\n/).map(l=>l.trim()).filter(isHeader);
+    if(!headers.length)return merged;
+    const norm=l=>String(l||'').replace(/\s+/g,' ').trim().toLowerCase();
+    const out=[],pending=[];let mi=0;const mergedLines=merged.split('\n');
+    const used=new Set();
+    for(const rawLine of source.split(/\r?\n/).map(l=>l.trim())){
+      if(!rawLine)continue;
+      if(isHeader(rawLine)){pending.push(rawLine);continue;}
+      const idx=mergedLines.findIndex((m,i)=>!used.has(i)&&norm(m).includes(norm(rawLine)));
+      if(idx<0)continue;
+      used.add(idx);
+      out.push(...pending);pending.length=0;
+      out.push(mergedLines[idx]);
+    }
+    mergedLines.forEach((m,i)=>{if(!used.has(i))out.push(m);});
+    out.push(...pending);
+    return out.join('\n');
+  }
+  function reconcilePassLines(raw,alternate,parser){
     if(!parser)return alternate||raw||'';
     const p1=parser.suggestions(raw||''),p2=parser.suggestions(alternate||'');
     const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -453,34 +480,36 @@
         check(signal);
       }
       const result=await worker.recognize(canvas,{},{text:true,blocks:true});check(signal);
+      const readings=[{words:extractOcrWords(result.data),text:result.data&&result.data.text||''}];
       const parser=window.InvoiceCore,raw=pickPassText(result.data,parser);
-      if(!parser||canvas.width<320||canvas.height<100)return raw;
+      if(!parser||canvas.width<320||canvas.height<100)return {text:raw,readings};
       const initial=parser.suggestions(raw);
       const hasTableSignals=/unit\s*price|extended|ext\.?\s*price|retail|gp%|pack|item\s*(?:no\.?|#|code)|\d{4,14}/i.test(raw);
       const initialUnresolved=initial.unresolved?initial.unresolved.length:0;
-      if(initial.rows.length&&!initial.skippedCount&&!initialUnresolved&&!hasTableSignals)return raw;
+      if(initial.rows.length&&!initial.skippedCount&&!initialUnresolved&&!hasTableSignals)return {text:raw,readings};
       onProgress('Reading item and price columns…');
       let zoom;
-      try{zoom=prepareTable(canvas);}catch{check(signal);return raw;}
+      try{zoom=prepareTable(canvas);}catch{check(signal);return {text:raw,readings};}
       try{
         const retry=await worker.recognize(zoom,{tessedit_pageseg_mode:'6'},{text:true,blocks:true});check(signal);
+        readings.push({words:extractOcrWords(retry.data),text:retry.data&&retry.data.text||''});
         const alternate=pickPassText(retry.data,parser);
-        return reconcilePasses(raw,alternate,parser);
+        return {text:reconcilePasses(raw,alternate,parser),readings};
       }finally{zoom.width=zoom.height=1;}
     }
     try{
       check(signal);
-        const pages=[];
+        const pages=[],pageReadings=[];
         for(let i=0;i<files.length;i++){
           check(signal);
           photoLabel='Reading photo '+(i+1)+' of '+files.length;
           onProgress('Opening photo '+(i+1)+' of '+files.length+'…');
           let canvas;
-          try{assertReadableFile(files[i]);await verifyJpegComplete(files[i],signal);canvas=await imageCanvas(files[i],signal);pages.push(await recognize(canvas));}
+          try{assertReadableFile(files[i]);await verifyJpegComplete(files[i],signal);canvas=await imageCanvas(files[i],signal);{const page=await recognize(canvas);pages.push(typeof page==='string'?page:page.text);pageReadings.push(typeof page==='string'?[]:page.readings);}}
           catch(e){if(e.name==='AbortError')throw e;throw new Error('Photo '+(i+1)+' of '+files.length+': '+e.message);}
           finally{if(canvas)canvas.width=canvas.height=1;}
         }
-        return {text:pages.join('\n\n'),pages:pages.length,method:'English image OCR'};
+        return {text:pages.join('\n\n'),pages:pages.length,method:'English image OCR',readings:pageReadings};
     }finally{
       signal?.removeEventListener('abort',abort);
       if(worker)try{await worker.terminate();}catch{}
@@ -548,5 +577,5 @@
       if(loadingTask)try{await loadingTask.destroy();}catch{}
     }
   }
-  window.InvoiceExtract=Object.freeze({extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,reconcilePasses,tableTextFromWords,extractPdf});
+  window.InvoiceExtract=Object.freeze({extractOcrWords,extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,reconcilePasses,tableTextFromWords,extractPdf});
 })();

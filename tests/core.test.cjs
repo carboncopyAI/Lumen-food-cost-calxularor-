@@ -1608,8 +1608,10 @@ test('department subtotals do not end the item table: readable and damaged lines
 test('conflicting pack sizes keep the billed price, blank normalized quantity and unit, and are never batch ready',()=>{
  for(const line of ['1 CS Tea 4 x 2 lb 3 x 1 lb 24.00 24.00','1 CS Tea 3 x 1 lb 4 x 2 lb 24.00 24.00','1 CS Tea 4/2 LB 3/1 LB 24.00 24.00']){
   const r=InvoiceCore.suggestions(line);
-  assert.equal(r.rows.length,1,line);
-  const row=r.rows[0];
+  // Lumen: disputed items go to Needs review once, unchecked, with both sources.
+  assert.equal(r.rows.length,0,line);
+  assert.equal(r.unresolved.length,1,line);
+  const row=r.unresolved[0];
   assert.equal(row.price,24,line);
   assert.equal(row.qty,'',line);
   assert.equal(row.unit,'',line);
@@ -1660,11 +1662,12 @@ test('contradictory complete OCR readings of one product stay one review item wi
 test('pack comparison uses one base per dimension and treats equivalent packs as agreeing',()=>{
  for(const line of ['1 CS Tea 2 x 1 oz 2 x 1 g 24.00 24.00','1 CS Tea 2 x 1 g 2 x 1 oz 24.00 24.00','1 CS Tea 2 x 1 L 2 x 1 ml 24.00 24.00','1 CS Tea 2 x 1 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 1 lb 2 x 1 kg 24.00 24.00']){
   const r=InvoiceCore.suggestions(line);
-  assert.equal(r.rows.length,1,line);
-  assert.equal(r.rows[0].qty,'',line);
-  assert.equal(r.rows[0].unit,'',line);
-  assert.match(r.rows[0].warning,/Pack sizes conflict — confirm quantity/,line);
-  assert.equal(InvoiceCore.batchReady(r.rows[0]),false,line);
+  assert.equal(r.rows.length,0,line);
+  assert.equal(r.unresolved.length,1,line);
+  assert.equal(r.unresolved[0].qty,'',line);
+  assert.equal(r.unresolved[0].unit,'',line);
+  assert.match(r.unresolved[0].warning,/Pack sizes conflict — confirm quantity/,line);
+  assert.equal(InvoiceCore.batchReady(r.unresolved[0]),false,line);
  }
  for(const line of ['1 CS Tea 2 x 1 L 2 x 1000 ml 24.00 24.00','1 CS Tea 2 x 1000 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 16 oz 2 x 1 lb 24.00 24.00']){
   const r=InvoiceCore.suggestions(line);
@@ -1709,5 +1712,52 @@ test('an explicit pack conflict seen only in the retry pass survives reconciliat
   const coffee=r.rows.filter(x=>/coffee/i.test(x.name));
   assert.equal(coffee.length,1,JSON.stringify(out.text));
   assert.equal(InvoiceCore.batchReady(coffee[0]),true);
+ }
+});
+
+// Run the offline invoice-assist experiment tests as part of the core suite.
+require("../experiments/invoice-assist/assist.test.cjs");
+require("../experiments/invoice-assist/connect.test.cjs");
+require("../experiments/invoice-assist/session.test.cjs");
+require("../experiments/invoice-assist/review2.test.cjs");
+
+test('a leading Lot column is not product identity, so physical rows survive reconciliation in both orders',async()=>{
+ const H='Lot Qty Unit Description Rate Extended';
+ const P='481516 3 EA Pears 2.40 7.xx', A='481516 3 EA Apples 2.40 7.20';
+ for(const lines of [[P,A],[A,P]]){
+  const out=await syntheticSplitBox([H,...lines],[H,...lines]).extract([syntheticPhoto()]);
+  const s=InvoiceCore.suggestions(out.text);
+  const label=lines.join(' | ')+' -> '+JSON.stringify(out.text);
+  const apples=s.rows.filter(x=>/apples/i.test(x.name));
+  assert.equal(apples.length,1,label);
+  assert.equal(InvoiceCore.batchReady(apples[0]),true,label);
+  const pears=[...s.rows,...(s.unresolved||[]),...(s.corrections||[])].filter(x=>/pears/i.test(x.name+' '+x.source));
+  assert.equal(pears.length,1,label);
+  assert.equal(s.rows.filter(x=>/pears/i.test(x.name)&&InvoiceCore.batchReady(x)).length,0,label);
+  assert.notEqual(apples[0].productId,'481516',label);
+ }
+});
+
+test('Lot handling is scoped to its own table and keeps real item codes',()=>{
+ const lot='Lot Qty Unit Description Rate Extended\n481516 3 EA Apples 2.40 7.20';
+ const item='Item Qty Unit Description Rate Extended\n111111 1 EA Pears 4.00 4.00\n222222 1 EA Pears 4.00 4.00';
+ for(const t of [lot+'\n\n'+item, item+'\n\n'+lot]){
+  const s=InvoiceCore.suggestions(t);
+  const ids=n=>s.rows.filter(r=>r.name===n).map(r=>r.productId).sort();
+  assert.deepEqual(ids('Pears'),['111111','222222'],JSON.stringify(t)+' '+JSON.stringify(s.rows.map(r=>[r.name,r.productId])));
+  assert.deepEqual(ids('Apples'),[''],JSON.stringify(s.rows.map(r=>[r.name,r.productId])));
+ }
+ const li=InvoiceCore.suggestions('Lot Item Qty Unit Description Rate Extended\n481516 111111 3 EA Apples 2.40 7.20');
+ assert.deepEqual(li.rows.map(r=>r.productId),['111111'],JSON.stringify(li.rows.map(r=>[r.name,r.productId])));
+});
+
+test('OCR reconciliation keeps each page header so item codes on an Item page survive next to a Lot page',async()=>{
+ const lot=['Lot Qty Unit Description Rate Extended','481516 3 EA Apples 2.40 7.20'];
+ const item=['Item Qty Unit Description Rate Extended','111111 1 EA Pears 4.00 4.00','222222 1 EA Pears 4.00 4.00'];
+ for(const pages of [[lot,item],[item,lot]]){
+  const lines=pages.map(p=>p.join('\n')).join('\n\n').split('\n');
+  const out=await syntheticSplitBox(lines,lines).extract([syntheticPhoto()]);
+  const s=InvoiceCore.suggestions(out.text);
+  assert.deepEqual(s.rows.filter(r=>r.name==='Pears').map(r=>r.productId).sort(),['111111','222222'],JSON.stringify(out.text)+' '+JSON.stringify(s.rows.map(r=>[r.name,r.productId])));
  }
 });

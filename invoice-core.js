@@ -386,8 +386,14 @@
     return words.every(w=>charge.has(w)||context.has(w)||filler.has(w));
   }
   function suggestions(text) {
-    const rows=[], unresolved=[], corrections=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
+    let rows=[];const unresolved=[], corrections=[], skipped=[];const input=String(text||''),lines=input.slice(0,200000).split(/\r?\n/);
     let truncated=input.length>200000||lines.length>1500;
+    // A column explicitly labeled Lot is not a product identifier.
+    // A column explicitly labeled Lot is not a product identifier. Scoped to the table whose header says so.
+    let lotLeading=false;
+    const lotHeaderRe=/^\s*lot\b/i;
+    const headerLike=l=>/\b(qty|quantity|unit|description|desc)\b/i.test(l)&&/[a-z]{3}/i.test(l)&&!/\d+[.,]\d{2}/.test(l);
+    const dropLot=line=>lotLeading?String(line).replace(/^(\s*)\d{4,14}\s+(?=\d)/,'$1'):line;
     const seenExactLines=new Set();
     const seenProductIds=new Map();
     const seenRowNamePrices=new Set();
@@ -450,10 +456,11 @@
       if(/^[^a-z0-9]*final\s+totale?\b/i.test(line)||/^\d{1,3}\s+tots?\s+for\b/i.test(line))continue;
       if(isDepartmentTotal(line))continue;
       if(isContactOrTermsLine(line))continue;
-      if(isHeaderLine(line))continue;
+      if(isHeaderLine(line)||(headerLike(line)&&lotHeaderRe.test(line))){if(headerLike(line))lotLeading=lotHeaderRe.test(line);continue;}
       if(isInvoiceCharge(line))continue;
       if(isTaxOrDepositCharge(line.replace(/\s+\$?\d+(?:[.,]\d+)?(?:\s+\$?\d+(?:[.,]\d+)?)*\s*$/,'')))continue;
-      const columns=purchaseColumns(line);
+      const columns=purchaseColumns(dropLot(line));
+      if(columns&&lotLeading){for(const k of ['row','unresolved','correction'])if(columns[k])columns[k].source=line;}
       if(columns!==undefined){
         if(columns&&columns.row){addRow(columns.row,uncertainDup);}
         else if(columns&&columns.unresolved){unresolved.push(columns.unresolved);skipped.push(line);}
@@ -557,6 +564,19 @@
       seenCorrKeys.add(cKey);
       seenCorrKeys.add('l:'+lineK);
       dedupedCorrections.push(c);
+    }
+    // Disputed pack rows are shown once in Needs review, unchecked, with every source reading.
+    const disputed=rows.filter(x=>x.verification&&x.verification.code==='pack-conflict');
+    if(disputed.length){
+      rows=rows.filter(x=>!(x.verification&&x.verification.code==='pack-conflict'));
+      for(const d of disputed){
+        const parts=String(d.source||'').split(/\s+\/\s+/);
+        const nameGuess=cleanProductName(String(d.name||'').replace(/\b\d{1,4}\s*[x×\/]\s*\d+(?:\.\d+)?\s*(?:lbs?|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/gi,' ').replace(/\s+\$?\d+[.,]\d{2}.*$/,'').replace(/\s+\/.*$/,''));
+        dedupedUnresolved.push({...d,name:nameGuess||d.name,qty:'',unit:'',needsReview:true,approved:false,
+          warning:'Pack sizes conflict — confirm quantity. The billed price is kept; enter the total quantity and unit from the photo.',
+          price:d.price,
+          sources:parts});
+      }
     }
     return {rows,unresolved:dedupedUnresolved,corrections:dedupedCorrections,skipped:skipped.slice(0,100),skippedCount:skipped.length,truncated};
   }
