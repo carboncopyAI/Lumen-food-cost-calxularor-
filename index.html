@@ -101,7 +101,7 @@
 <div id="demoScanTools"><button id="tryPackSample"></button></div>
 <input type="file" id="invoiceCSV"><button id="sampleCSV"></button>
 <input type="file" id="desktopInvoiceFile" accept=".pdf,application/pdf,.csv,text/csv" tabindex="-1">
-</div><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script src="experiments/invoice-assist/assist.cjs"></script><script src="experiments/invoice-assist/connect.cjs"></script><script>
+</div><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script>
 (()=>{'use strict';
 // Storage may be blocked when opened in an embedded iOS document preview.
 const nativeStorage=(()=>{try{const s=window.localStorage,k='__lumen_storage_test';s.setItem(k,'1');s.removeItem(k);return s}catch{return null}})();
@@ -280,7 +280,7 @@ $('printReport').onclick=()=>{
  else $('reportStatus').textContent='System printing is unavailable in this browser. Download CSV instead.'
 };
 // Import review; no automated price modifications without approval.
-let assistReadings=[],assistSession=null,assistToken=0;
+let assistReadings=[],assistSession=null,assistToken=0,assistDraftRevision=0;
 let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,selectionGeneration=0,verifyingSelection=false,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],unresolvedDrafts=[],correctionDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
 function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;supersedeDesktopImport();pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 // Strict CSV field grammar: quotes only at field boundaries and doubled quotes
@@ -554,7 +554,7 @@ function renderDraftList(host,list,prefix,alwaysShowSource){
    if(type==='select'){options(input,['',...Object.keys(units)],InvoiceCore.canonicalUnit(row[key]));
     input.options[0].textContent='Choose unit';row[key]=input.value;}
    else{input.type=type;input.value=row[key]??'';if(type==='number'){input.step='any';input.min=key==='price'?'0':'0.0001';if(key==='yield')input.max='100';}else input.maxLength=key==='sku'?64:160;}
-   input.oninput=()=>{row.edited=true;row[key]=input.value;if(key==='yield')row.yieldEdited=true;row.approved=false;check.checked=false;updateLine();refreshDraftStatus()};input.onchange=input.oninput;wrap.append(lab,input);g.append(wrap);
+   input.oninput=()=>{assistDraftRevision++;row.edited=true;row[key]=input.value;if(key==='yield')row.yieldEdited=true;row.approved=false;check.checked=false;updateLine();refreshDraftStatus()};input.onchange=input.oninput;wrap.append(lab,input);g.append(wrap);
   };
   field('name','Ingredient name','text');field('sku','Supplier SKU (optional)','text');field('qty','Purchased quantity','number');field('unit','Unit','select');field('price','Total purchase price ($)','number');field('yield','Usable yield (%)','number');
   if(row.caseCountOption&&!row.qty&&!row.unit){
@@ -566,7 +566,7 @@ function renderDraftList(host,list,prefix,alwaysShowSource){
    edit.append(useCount);
   }
   edit.append(g);if(row.source)edit.append(element('p',(row.csv?'Read from CSV: ':row.pdf?'Read from PDF: ':'Read from photo: ')+row.source));
-  edit.append(action('Remove item',()=>{list.splice(index,1);renderInvoiceDrafts()},'danger'));
+  edit.append(action('Remove item',()=>{assistDraftRevision++;list.splice(index,1);renderInvoiceDrafts()},'danger'));
   item.append(heading);
   if(row.warning){
    const warning=element('p',row.warning);warning.className='error';
@@ -749,7 +749,7 @@ function assistLine(text){const p=document.createElement('p');p.className='small
 $('assistHelp').onclick=()=>{
  const C=window.InvoiceAssistConnect,A=window.InvoiceAssist;if(!C||!A)return;
  const unclear=assistRowsNow();if(!unclear.length)return;
- const generation=invoiceGeneration,text=$('extractedText').value,token=++assistToken;
+ const generation=invoiceGeneration,text=$('extractedText').value,token=++assistToken,draftRevision=assistDraftRevision;
  assistSession=C.createSession();assistSession.start(generation,text,unclear);
  $('assistCancel').classList.remove('hidden');
  $('assistStatus').textContent='Checking unclear rows locally with a simulated response…';
@@ -770,24 +770,59 @@ $('assistHelp').onclick=()=>{
    const partialOk=x.state==='review'&&!disputed&&x.partial&&x.partial.name;
    if((x.state==='candidate'||partialOk)&&!disputed){
     const use=document.createElement('button');use.type='button';use.className='secondary';use.textContent='Use in draft';
-    use.onclick=()=>applyAssistPreview(x,src);
+    use.onclick=()=>applyAssistPreview(x,src,{text,generation,draftRevision});
     line.append(use);
    }
    $('assistResults').append(line);
   }
  },300);
 };
-function applyAssistPreview(x,src){
- const code=(src&&src.cells||[]).map(String).find(c=>/^\d{4,14}$/.test(c))||'';
- const target=[...unresolvedDrafts,...correctionDrafts].find(r=>!r.saved&&((code&&String(r.source||'').includes(code))||String(r.name||'').toLowerCase()===String(x.preview.name||'').toLowerCase()));
- if(!target){$('assistStatus').textContent='No matching review item. Local drafts are unchanged.';return;}
- if(x.state==='candidate'){target.name=x.preview.name;target.qty=x.preview.qty;target.unit=x.preview.unit;target.price=x.preview.total;}
- else{const pt=x.partial||{};if(pt.name)target.name=pt.name;if(pt.billedQty&&pt.billedUnit&&!/^(CS|CASE)$/i.test(pt.billedUnit)){target.qty=pt.billedQty;target.unit=InvoiceCore.canonicalUnit(pt.billedUnit)||target.unit;}}
- target.approved=false;target.edited=true;target.assisted=true;
- target.warning='Filled from simulated help. Check every field against the photo before approving.';
- renderInvoiceDrafts();
- $('assistStatus').textContent='Preview copied into the draft, unchecked. Check it against the photo before approving.';
+function assistIdsOf(text){return (String(text||'').match(/\d{4,14}/g)||[]); }
+function assistTargetFor(x,src){
+ // Exact occurrence: match by product identifier tokens, never by name or substring.
+ const ids=new Set();
+ for(const c of (src&&src.cells)||[]) for(const id of assistIdsOf(c)) ids.add(id);
+ if(!ids.size) for(const id of assistIdsOf(src&&src.evidence&&src.evidence[0])) ids.add(id);
+ if(!ids.size) return {error:'No identifier on this row. Enter the fields manually.'};
+ const pool=[...unresolvedDrafts,...correctionDrafts].filter(r=>!r.saved);
+ const matches=pool.filter(r=>{
+  const rid=String(r.productId||'').split(':').filter(Boolean);
+  const srcIds=assistIdsOf(r.source);
+  return rid.some(id=>ids.has(id)) || srcIds.some(id=>ids.has(id));
+ });
+ // Same identifier repeated across scanned rows: the draft occurrence cannot be identified.
+ const wanted=ids,scanned=assistRowsNow().filter(r=>{const ids=new Set();for(const c of r.cells||[])for(const id of assistIdsOf(c))ids.add(id);return [...ids].some(id=>wanted.has(id));});
+ if(scanned.length>1)return {error:'More than one scanned row uses this identifier. Enter the fields manually.'};
+ // Same identifier repeated: choose the occurrence only if exactly one draft matches.
+ if(matches.length!==1) return {error:matches.length?'More than one draft matches this row. Enter the fields manually.':'No matching review item. Local drafts are unchanged.'};
+ return {target:matches[0]};
 }
+function applyAssistPreview(x,src,revision){
+ if(revision!==undefined&&(revision.text!==$('extractedText').value||revision.generation!==invoiceGeneration||(revision.draftRevision!==undefined&&revision.draftRevision!==assistDraftRevision))){$('assistStatus').textContent='Help result was out of date and was discarded. Local drafts are unchanged.';return;}
+ if(!x||(!x.preview&&!x.partial)){$('assistStatus').textContent='No usable help result for this row. Local drafts are unchanged.';return;}
+ const found=assistTargetFor(x,src);
+ if(!found.target){$('assistStatus').textContent=found.error;return;}
+ const target=found.target;
+ if(src&&src.conflict){$('assistStatus').textContent='Conflicting readings. Check the photo and enter the fields manually.';return;}
+ if(x.state==='candidate'&&x.preview){target.name=x.preview.name;target.qty=x.preview.qty;target.unit=x.preview.unit;target.price=x.preview.total;}
+ else{
+  const pt=x.partial||{};
+  if(pt.name&&!target.name)target.name=pt.name;
+  if(pt.billedQty&&pt.billedUnit&&!/^(CS|CASE)$/i.test(pt.billedUnit)){target.qty=pt.billedQty;target.unit=InvoiceCore.canonicalUnit(pt.billedUnit)||target.unit;}
+  else if(pt.billedQty&&/^(CS|CASE)$/i.test(pt.billedUnit||'')){
+   // Independently verified single pack on the source line, e.g. 8x1LB, gives total quantity.
+   const packs=[...String(target.source||'').matchAll(/(\d{1,4})\s*[x×]\s*(\d+(?:\.\d+)?)\s*(lb|lbs|oz|kg|g)\b/gi)];
+   const distinct=new Set(packs.map(m=>Number(m[1])*Number(m[2])+' '+m[3].toLowerCase()));
+   if(packs.length&&distinct.size===1){target.qty=Number(pt.billedQty)*Number(packs[0][1])*Number(packs[0][2]);target.unit=InvoiceCore.canonicalUnit(packs[0][3]);}
+  }
+ }
+ target.approved=false;target.edited=true;target.assisted=true;
+ const missing=['qty','unit','price'].filter(k=>String(target[k]??'').trim()==='');
+ target.warning=missing.length?'Filled from simulated help. Still missing: '+missing.join(', ')+'. Enter them from the photo before approving.':'Filled from simulated help. Check every field against the photo before approving.';
+ renderInvoiceDrafts();
+ $('assistStatus').textContent=missing.length?'Preview copied into the draft, unchecked. Still missing: '+missing.join(', ')+'.':'Preview copied into the draft, unchecked. Check it against the photo before approving.';
+}
+if(typeof location!=='undefined'&&/(^|[?&])assist=preview(&|$)/.test(location.search))window.LumenAssistPreview={apply:applyAssistPreview};
 $('assistCancel').onclick=()=>{assistToken++;if(assistSession)assistSession.cancel();$('assistStatus').textContent='Help cancelled. Local drafts are unchanged.';$('assistResults').replaceChildren();$('assistCancel').classList.add('hidden');};
 $('extractInvoice').onclick=()=>scanInvoice();
 async function scanInvoice(){
@@ -1001,3 +1036,4 @@ $('file').onchange=async()=>{try{
 if(window.matchMedia?.('(max-width:720px)').matches)show('import');
 renderI();renderM()})();
 </script></html>
+<script>/* Simulated assistance is a test preview only: load it with ?assist=preview. */window.LUMEN_ASSIST_PREVIEW=/(^|[?&])assist=preview(&|$)/.test(location.search);if(window.LUMEN_ASSIST_PREVIEW){for(const src of ['experiments/invoice-assist/assist.cjs','experiments/invoice-assist/connect.cjs']){const el=document.createElement('script');el.src=src;el.async=false;document.head.append(el);}}</script>

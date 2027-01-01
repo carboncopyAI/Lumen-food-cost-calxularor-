@@ -36,7 +36,7 @@ async function setup(t) {
   t.after(()=>assert.deepEqual(external,[]));
   t.after(() => assert.deepEqual(errors, []));
   await page.route('**/*',route=>{const target=route.request().url();if(/^https?:/.test(target)&&!target.startsWith(url+'/'))return route.abort();return route.continue();});
-  await page.goto(url);
+  await page.goto(url + '/?assist=preview');
   return page;
 }
 async function barcodes(p){
@@ -2173,4 +2173,277 @@ test('real OCR word boxes from a rendered synthetic invoice feed the assist conn
  assert.equal(rows[0].total, '7.20', JSON.stringify(rows[0]));
  assert.equal(rows[1].rate, '32.00', JSON.stringify(rows[1]));
  assert.ok(rows.every(r => !r.conflict), JSON.stringify(rows));
+});
+
+async function assistTextStub(p, lines, boxLines) {
+ await p.evaluate(({ lines, boxLines }) => {
+  const mk = ls => { const words = []; ls.forEach((line, r) => line.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 90, y0: 20 + r * 30, x1: 100 + c * 90, y1: 34 + r * 30 } }))); return words; };
+  const text = lines.join('\n');
+  const words = mk(boxLines || lines);
+  window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text, words } }), terminate: async () => {} }) };
+ }, { lines, boxLines });
+}
+const assistState = p => p.evaluate(() => {
+ const out = [];
+ for (const [host, prefix] of [['#needsReviewList', 'needsReview'], ['#needsCorrectionList', 'needsCorrection'], ['#invoiceDrafts', 'invoiceDraft']]) {
+  [...document.querySelectorAll(host + ' .list')].forEach((el, i) => {
+   const v = k => document.getElementById(prefix + '-' + i + '-' + k)?.value ?? '';
+   const src = (el.textContent.match(/Read from photo: (.*?)Remove item/) || [])[1] || '';
+   out.push({ host, name: v('name'), qty: v('qty'), unit: v('unit'), price: v('price'), approved: !!el.querySelector('input[type=checkbox]')?.checked, disabled: !!el.querySelector('input[type=checkbox]')?.disabled, assisted: /Filled from simulated help/.test(el.textContent), source: src.trim() });
+  });
+ }
+ return out;
+});
+
+const assistStorage = p => p.evaluate(() => JSON.stringify(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]).sort()));
+const assistBySource = (list, id) => list.find(r => r.source.startsWith(id));
+async function assistUse(p, id) {
+ const btn = p.locator('#assistResults [data-assist-id="' + id + '"] button', { hasText: 'Use in draft' });
+ const n = await btn.count();
+ if (n) await btn.first().click();
+ return n;
+}
+async function assistHelpNow(p) {
+ await p.locator('#assistPanel').waitFor({ state: 'visible', timeout: 10000 });
+ await p.click('#assistHelp');
+ await p.waitForFunction(() => document.querySelector('#assistResults').children.length > 0, {}, { timeout: 10000 });
+}
+
+test('Use in draft edits only the exact matching occurrence, in both orders, and ignores stale actions', { timeout: 180000 }, async t => {
+ for (const lines of [['111111 1 EA Apples 4.00 4.xx', '222222 3 EA Apples 2.40 7.xx'], ['222222 3 EA Apples 2.40 7.xx', '111111 1 EA Apples 4.00 4.xx']]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await assistTextStub(p, ['Qty Unit Description Price Extended', ...lines], ['Qty Unit Description Price Extended', ...lines]);
+  await assistScan(p);
+  await assistHelpNow(p);
+  // The simulated adapter only returns partials for these damaged totals, so apply the
+  // candidate Lumen described through the same handler, with the current scan revision.
+  const before = await assistState(p);
+  const targetId = lines.findIndex(l => l.startsWith('222222')) === 0 ? 'p1r1' : 'p1r2';
+  await p.evaluate((id) => {
+   window.LumenAssistPreview.apply(
+    { id, state: 'candidate', approved: false, preview: { name: 'Apples', qty: 3, unit: 'each', total: 7.2 } },
+    { id, cells: ['222222', '3', 'EA', 'Apples', '2.40', '7.20'] });
+  }, targetId);
+  const after = await assistState(p);
+  const label = lines.join(' | ') + ' ' + JSON.stringify({ before, after });
+  assert.deepEqual(assistBySource(after, '111111'), assistBySource(before, '111111'), label);
+  const target = assistBySource(after, '222222');
+  assert.equal(Number(target.qty), 3, label);
+  assert.equal(target.unit, 'each', label);
+  assert.equal(Number(target.price), 7.2, label);
+  assert.equal(target.approved, false, label);
+  assert.equal(assistBySource(after, '111111').assisted, false, label);
+
+  // Stale action after a draft edit is rejected.
+  await assistHelpNow(p);
+  const idx = (await assistState(p)).filter(r => r.host === '#needsReviewList').findIndex(r => r.source.startsWith('111111'));
+  await p.locator('#needsReview-' + idx + '-name').evaluate(el => { el.value = 'Apples edited'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  const edited = await assistState(p);
+  assert.equal(await assistUse(p, targetId), 1);
+  const stale = await assistState(p);
+  assert.deepEqual(stale, edited, 'stale action after edit changed a draft ' + JSON.stringify({ edited, stale }));
+  assert.match(await p.textContent('#assistStatus'), /out of date/i);
+ }
+});
+
+test('partial help result with more than one unresolved item does not throw and targets its own row', { timeout: 120000 }, async t => {
+ const lines = ['111111 1 EA Pears 4.00 4.xx', '222222 3 EA Apples 2.40 7.xx'];
+ const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+ await p.locator('#importView').waitFor({ state: 'visible' });
+ await assistTextStub(p, ['Qty Unit Description Price Extended', ...lines], ['Qty Unit Description Price Extended', ...lines]);
+ await assistScan(p);
+ await assistHelpNow(p);
+ const results = await p.textContent('#assistResults');
+ assert.match(results, /p1r2/);
+ const before = await assistState(p);
+ assert.ok(before.length >= 2, JSON.stringify(before));
+ assert.equal(await assistUse(p, 'p1r2'), 1, results);
+ const after = await assistState(p);
+ assert.deepEqual(assistBySource(after, '111111'), assistBySource(before, '111111'), JSON.stringify({ before, after }));
+ assert.equal(assistBySource(after, '222222').assisted, true, JSON.stringify(after));
+ assert.equal(assistBySource(after, '222222').approved, false);
+ // A partial result with no data at all is ignored without throwing.
+ await p.evaluate(() => { window.LumenAssistPreview.apply({ id: 'p1r2', state: 'review' }, { id: 'p1r2', cells: ['222222', '3', 'EA', 'Apples', '2.40', '7.xx'] }); });
+ assert.deepEqual(await assistState(p), after);
+});
+
+test('repeated codes and the same code on two pages are ambiguous and change nothing', { timeout: 180000 }, async t => {
+ // Repeated code on one page.
+ {
+  const lines = ['222222 1 EA Apples 4.00 4.xx', '222222 3 EA Apples 2.40 7.xx'];
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await assistTextStub(p, ['Qty Unit Description Price Extended', ...lines], ['Qty Unit Description Price Extended', ...lines]);
+  await assistScan(p);
+  await assistHelpNow(p);
+  const before = await assistState(p);
+  assert.ok(before.length >= 1, JSON.stringify(before));
+  assert.match(await p.textContent('#assistResults'), /p1r2/);
+  const buttons = p.locator('#assistResults button', { hasText: 'Use in draft' });
+  for (let i = 0; i < await buttons.count(); i++) await buttons.nth(i).click();
+  await p.evaluate(() => { window.LumenAssistPreview.apply({ id: 'p1r2', state: 'candidate', preview: { name: 'Apples', qty: 3, unit: 'each', total: 7.2 } }, { id: 'p1r2', cells: ['222222', '3', 'EA', 'Apples', '2.40', '7.20'] }); });
+  const after = await assistState(p);
+  assert.deepEqual(after, before, JSON.stringify({ before, after }));
+  assert.match(await p.textContent('#assistStatus'), /more than one/i);
+ }
+ // Same code on two pages.
+ {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await p.evaluate(() => {
+   const pages = [
+    ['Qty Unit Description Price Extended', '333333 2 EA Pears 3.00 6.xx'],
+    ['Qty Unit Description Price Extended', '333333 4 EA Pears 3.00 9.xx'],
+   ];
+   let call = 0;
+   window.Tesseract = { createWorker: async () => ({ recognize: async () => {
+    const lines = pages[Math.floor(call / 2) % 2]; call++;
+    const words = [];
+    lines.forEach((line, r) => line.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 90, y0: 20 + r * 30, x1: 100 + c * 90, y1: 34 + r * 30 } })));
+    return { data: { text: lines.join('\n'), words } };
+   }, terminate: async () => {} }) };
+  });
+  const img = await sampleImage(p);
+  await p.locator('#invoicePhoto').setInputFiles([{ name: 'page1.png', mimeType: 'image/png', buffer: img }, { name: 'page2.png', mimeType: 'image/png', buffer: img }]);
+  await submitPhoto(p);
+  await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+  const before = await assistState(p);
+  await assistHelpNow(p);
+  const results = await p.textContent('#assistResults');
+  const buttons = p.locator('#assistResults button', { hasText: 'Use in draft' });
+  for (let i = 0; i < await buttons.count(); i++) await buttons.nth(i).click();
+  const after = await assistState(p);
+  assert.ok(before.length >= 1, JSON.stringify({ before, results }));
+  assert.deepEqual(after, before, JSON.stringify({ before, after, results }));
+ }
+});
+
+test('different codes on two pages target the matching page occurrence', { timeout: 180000 }, async t => {
+ const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+ await p.locator('#importView').waitFor({ state: 'visible' });
+ await p.evaluate(() => {
+  const pages = [
+   ['Qty Unit Description Price Extended', '444444 2 EA Pears 3.00 6.xx'],
+   ['Qty Unit Description Price Extended', '555555 4 EA Pears 3.00 9.xx'],
+  ];
+  let call = 0;
+  window.Tesseract = { createWorker: async () => ({ recognize: async () => {
+   const lines = pages[Math.floor(call / 2) % 2]; call++;
+   const words = [];
+   lines.forEach((line, r) => line.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 90, y0: 20 + r * 30, x1: 100 + c * 90, y1: 34 + r * 30 } })));
+   return { data: { text: lines.join('\n'), words } };
+  }, terminate: async () => {} }) };
+ });
+ const img = await sampleImage(p);
+ await p.locator('#invoicePhoto').setInputFiles([{ name: 'page1.png', mimeType: 'image/png', buffer: img }, { name: 'page2.png', mimeType: 'image/png', buffer: img }]);
+ await submitPhoto(p);
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+ await assistHelpNow(p);
+ const results = await p.textContent('#assistResults');
+ const before = await assistState(p);
+ assert.equal(await assistUse(p, 'p2r1'), 1, results + JSON.stringify(before));
+ const after = await assistState(p);
+ assert.deepEqual(assistBySource(after, '444444'), assistBySource(before, '444444'), JSON.stringify({ before, after, results }));
+ assert.equal(assistBySource(after, '555555').assisted, true, JSON.stringify({ before, after, results }));
+});
+
+test('simulated assistance stays off unless the test preview flag is set', { timeout: 120000 }, async t => {
+ const p = await setup(t);
+ await p.goto(url);
+ await p.click('#tabImport');
+ assert.equal(await p.evaluate(() => typeof window.InvoiceAssistConnect), 'undefined');
+ assert.equal(await p.evaluate(() => typeof window.LumenAssistPreview), 'undefined');
+ await assistStub(p, true);
+ await assistScan(p);
+ await p.waitForTimeout(500);
+ assert.equal(await p.locator('#assistPanel').isVisible(), false);
+});
+
+test('at 390px damaged Tea case completes to 8 lb at $4/lb after Use in draft and one price entry, matching local-only entry', { timeout: 180000 }, async t => {
+ const readTea = p => p.evaluate(() => {
+  for (const [host, prefix] of [['#needsReviewList', 'needsReview'], ['#needsCorrectionList', 'needsCorrection'], ['#invoiceDrafts', 'invoiceDraft']]) {
+   const lists = [...document.querySelectorAll(host + ' .list')];
+   for (let i = 0; i < lists.length; i++) {
+    const v = k => document.getElementById(prefix + '-' + i + '-' + k)?.value ?? '';
+    if (v('name') === 'Tea') {
+     const ck = lists[i].querySelector('input[type=checkbox]');
+     return { host, qty: v('qty'), unit: v('unit'), price: v('price'), approved: !!ck?.checked, disabled: !!ck?.disabled, text: lists[i].textContent };
+    }
+   }
+  }
+  return null;
+ });
+ const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+ await p.locator('#importView').waitFor({ state: 'visible' });
+ await assistStub(p, true);
+ await assistScan(p);
+ const storageBefore = await assistStorage(p);
+ await assistHelpNow(p);
+ assert.equal(await assistUse(p, 'p1r2'), 1, await p.textContent('#assistResults'));
+ const filled = await readTea(p);
+ assert.equal(Number(filled.qty), 8, JSON.stringify(filled));
+ assert.equal(filled.unit, 'lb', JSON.stringify(filled));
+ assert.equal(filled.price, '', JSON.stringify(filled));
+ const priceId = filled.host === '#needsReviewList' ? '#needsReview-0-price' : null;
+ assert.ok(priceId, JSON.stringify(filled));
+ await p.locator(priceId).evaluate(el => { el.value = '32.00'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+ const done = await readTea(p);
+ assert.equal(Number(done.qty), 8, JSON.stringify(done));
+ assert.equal(done.unit, 'lb', JSON.stringify(done));
+ assert.equal(Number(done.price), 32, JSON.stringify(done));
+ assert.match(done.text, /\$4\.00 \/ lb/, JSON.stringify(done));
+ assert.equal(done.disabled, false, 'completed draft is valid');
+ assert.equal(done.approved, false);
+ assert.equal(await assistStorage(p), storageBefore);
+
+ // Local-only run: same fixture, no help, enter the same fields by hand.
+ const q = await setup(t); await q.setViewportSize({ width: 390, height: 844 }); await q.reload();
+ await q.locator('#importView').waitFor({ state: 'visible' });
+ await assistStub(q, true);
+ await assistScan(q);
+ const localStorageBefore = await assistStorage(q);
+ for (const [field, value] of [['qty', '8'], ['unit', 'lb'], ['price', '32.00']]) {
+  await q.locator('#needsReview-0-' + field).evaluate((el, value) => { el.value = value; el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }, value);
+ }
+ const local = await readTea(q);
+ assert.equal(Number(local.qty), 8, JSON.stringify(local));
+ assert.equal(local.unit, 'lb', JSON.stringify(local));
+ assert.equal(Number(local.price), 32, JSON.stringify(local));
+ assert.match(local.text, /\$4\.00 \/ lb/, JSON.stringify(local));
+ assert.equal(local.disabled, false);
+ assert.equal(local.approved, false);
+ assert.equal(await assistStorage(q), localStorageBefore);
+ assert.deepEqual([done.qty, done.unit, done.price, done.disabled, done.approved], [local.qty, local.unit, local.price, local.disabled, local.approved]);
+});
+
+test('conflicting pack evidence is not used to complete a case', { timeout: 120000 }, async t => {
+ const A = '123456 1 CS 8x1LB Tea 24.00 24.xx', B = '123456 1 CS 4x1LB 8x1LB Tea 24.00 24.xx', K = '2 EA Coffee 3.00 6.00';
+ for (const [text, boxed] of [[A, B], [B, A]]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await p.evaluate(({ text, boxed, K }) => {
+   const lines = [boxed, K], words = [];
+   lines.forEach((line, r) => line.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 70, y0: 20 + r * 30, x1: 75 + c * 70, y1: 34 + r * 30 } })));
+   window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text: [text, K].join('\n'), words } }), terminate: async () => {} }) };
+  }, { text, boxed, K });
+  await p.locator('#invoicePhoto').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await sampleImage(p) });
+  await submitPhoto(p);
+  await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+  const before = await assistState(p);
+  let results = '';
+  if (await p.locator('#assistPanel').isVisible()) {
+   await p.click('#assistHelp');
+   await p.waitForFunction(() => document.querySelector('#assistResults').children.length > 0, {}, { timeout: 10000 });
+   results = await p.textContent('#assistResults');
+   const buttons = p.locator('#assistResults button', { hasText: 'Use in draft' });
+   for (let i = 0; i < await buttons.count(); i++) await buttons.nth(i).click();
+  }
+  const after = await assistState(p);
+  const teaBefore = before.filter(r => /Tea/.test(r.source) || /tea/i.test(r.name));
+  const teaAfter = after.filter(r => /Tea/.test(r.source) || /tea/i.test(r.name));
+  assert.ok(teaBefore.length >= 1, JSON.stringify(before));
+  assert.deepEqual(teaAfter, teaBefore, JSON.stringify({ teaBefore, teaAfter, results }));
+  assert.ok(teaAfter.every(r => !r.assisted && r.approved === false), JSON.stringify(teaAfter));
+ }
 });
