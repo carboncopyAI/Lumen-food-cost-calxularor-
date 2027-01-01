@@ -1,6 +1,7 @@
 'use strict';
+(function(){
+const core = typeof module==='object'&&module.exports ? require('../../invoice-core.js') : window.InvoiceCore;
 // Offline experiment. The static build does not ship this module.
-const core = require('../../invoice-core.js');
 const fields = ['quantity','unit','description','pack','rate','total'];
 const allowed = new Set(['id','kind', ...fields]);
 const prompt = [
@@ -88,4 +89,5 @@ function review(rows, response) {
   }
   return rows.map(r=>check(r,byId.get(r.id)));
 }
-module.exports={request,review};
+if(typeof module==='object'&&module.exports)module.exports={request,review};else window.InvoiceAssist=Object.freeze({request,review});
+})();

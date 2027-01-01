@@ -79,6 +79,7 @@
 <div id="exceptionsGroup" class="hidden"><div id="needsReviewSection" class="hidden"><h3 style="margin:14px 0 4px">Needs review</h3><p class="muted small">Check the source text against the photo and enter missing fields before approving.</p><div id="needsReviewList"></div></div>
 <div id="needsCorrectionSection" class="hidden"><h3 style="margin:14px 0 4px">Needs correction</h3><p class="muted small">Check the original text against the photo and enter exact fields before approving.</p><div id="needsCorrectionList"></div></div></div>
 <details id="skippedInvoice" class="hidden"><summary>Unread lines · check the photo</summary><pre id="skippedText" style="white-space:pre-wrap;overflow-wrap:anywhere" class="muted small"></pre></details>
+<div id="assistPanel" class="hidden"><button type="button" id="assistHelp" class="secondary">Help read unclear rows</button><button type="button" id="assistCancel" class="secondary hidden">Cancel help</button><p id="assistStatus" class="muted small" role="status" aria-live="polite"></p><div id="assistResults"></div></div>
 <button id="stageInvoice" disabled>Add to Ingredients</button></div><p id="ingredientReceipt" role="status" aria-live="polite"></p><button id="viewIngredients" class="secondary hidden">View ingredients</button></div>
 <div class="card" id="pendingCard"><div class="row between"><h2>Pending price updates</h2><button id="applyUpdates" disabled>Save prices</button></div><p id="importStatus" class="muted"></p><div id="pendingRows"></div><div id="approvalPreview" class="metric hidden" aria-live="polite"><h2>Before you approve: projected menu impact</h2><p id="approvalSummary" class="muted"></p><div id="approvalImpacts"></div></div><p class="muted small">Approval replaces saved ingredient purchase terms, not on-hand stock counts. Menu selling prices are never changed automatically.</p></div></section><section id="watchView" class="hidden">
 <div class="card"><h1>Price watch</h1><p>Track approved ingredient cost changes and their effect on today's menu. Alerts appear here when you open the app; no background monitoring or notifications.</p>
@@ -100,7 +101,7 @@
 <div id="demoScanTools"><button id="tryPackSample"></button></div>
 <input type="file" id="invoiceCSV"><button id="sampleCSV"></button>
 <input type="file" id="desktopInvoiceFile" accept=".pdf,application/pdf,.csv,text/csv" tabindex="-1">
-</div><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script>
+</div><script src="invoice-core.js"></script><script src="invoice-extract.js"></script><script src="history-core.js"></script><script src="report-core.js"></script><script src="review-core.js"></script><script src="experiments/invoice-assist/assist.cjs"></script><script src="experiments/invoice-assist/connect.cjs"></script><script>
 (()=>{'use strict';
 // Storage may be blocked when opened in an embedded iOS document preview.
 const nativeStorage=(()=>{try{const s=window.localStorage,k='__lumen_storage_test';s.setItem(k,'1');s.removeItem(k);return s}catch{return null}})();
@@ -279,6 +280,7 @@ $('printReport').onclick=()=>{
  else $('reportStatus').textContent='System printing is unavailable in this browser. Download CSV instead.'
 };
 // Import review; no automated price modifications without approval.
+let assistReadings=[],assistSession=null;
 let pending=[],stream=null,scanning=false,importGeneration=0,cameraGeneration=0,invoiceGeneration=0,selectionGeneration=0,verifyingSelection=false,invoiceController=null,invoiceFiles=[],invoicePreviewURL=null,invoicePreviewFile=null,invoiceCameraStream=null,invoiceCameraGeneration=0,invoiceDrafts=[],unresolvedDrafts=[],correctionDrafts=[],draftText='',unmatchedCount=0,draftTruncated=false;
 function resetImport(){stopInvoiceCamera();$('reportSearch').value='';$('reportType').value='ingredients';$('thresholdStatus').textContent='';$('historyIngredient').value='';importGeneration++;supersedeDesktopImport();pending=[];renderPending();$('invoiceCSV').value='';$('barcodeInput').value='';$('scanMessage').textContent='';resetPhotoDraft();$('invoiceSupplier').value='';stopCamera()}
 // Strict CSV field grammar: quotes only at field boundaries and doubled quotes
@@ -719,6 +721,42 @@ $('tryPackSample').onclick=()=>{
  suggestFromText();
 };
 $('addInvoiceDraft').onclick=()=>{if(invoiceDrafts.length>=100)return alert('Limit 100 draft lines per invoice.');invoiceDrafts.push({name:'',qty:'',unit:'lb',price:'',yield:100,source:'',approved:false});renderInvoiceDrafts()};
+
+function assistRowsNow(){
+ const C=window.InvoiceAssistConnect;if(!C)return [];
+ const rows=[];
+ (assistReadings||[]).forEach((readings,i)=>rows.push(...C.pageRows(i+1,readings||[],InvoiceCore)));
+ return C.unclearRows(rows,$('extractedText').value,InvoiceCore);
+}
+function renderAssistOffer(){
+ const panel=$('assistPanel');if(!panel)return;
+ const unclear=assistReadings&&assistReadings.length?assistRowsNow():[];
+ panel.classList.toggle('hidden',!unclear.length);
+ $('assistResults').textContent='';$('assistStatus').textContent=unclear.length?unclear.length+' unclear row(s) can be checked with simulated help. Nothing leaves this device.':'';
+ $('assistCancel').classList.add('hidden');
+}
+$('assistHelp').onclick=()=>{
+ const C=window.InvoiceAssistConnect,A=window.InvoiceAssist;if(!C||!A)return;
+ const unclear=assistRowsNow();if(!unclear.length)return;
+ const generation=invoiceGeneration,text=$('extractedText').value;
+ assistSession=C.createSession();assistSession.start(generation,text,unclear);
+ $('assistCancel').classList.remove('hidden');
+ $('assistStatus').textContent='Checking unclear rows locally with a simulated response…';
+ const response=C.simulateResponse(unclear);
+ setTimeout(()=>{
+  if(!assistSession)return;
+  const out=assistSession.apply(generation,$('extractedText').value,response,A.review);
+  if(generation!==invoiceGeneration)return;
+  if(!out.applied){$('assistStatus').textContent=out.reason==='cancelled'?'Help cancelled. Local drafts are unchanged.':'Help result was out of date and was discarded. Local drafts are unchanged.';return;}
+  $('assistStatus').textContent='Simulated help preview. Nothing is approved or saved.';
+  $('assistResults').innerHTML=out.results.map(x=>{
+   const src=unclear.find(r=>r.id===x.id);
+   const label=x.state==='candidate'?('Preview: '+x.preview.name+' · '+x.preview.qty+' '+x.preview.unit+' · $'+Number(x.preview.total).toFixed(2)+' · $'+Number(x.preview.unitCost).toFixed(2)+' / '+x.preview.unit):('Needs review: '+(x.reason||'Check original line'));
+   return '<p class="small" data-assist-id="'+x.id+'">'+x.id+' · '+label+(src&&src.conflict?' · conflicting readings':'')+' · not approved</p>';
+  }).join('');
+ },0);
+};
+$('assistCancel').onclick=()=>{if(assistSession)assistSession.cancel();$('assistStatus').textContent='Help cancelled. Local drafts are unchanged.';$('assistResults').textContent='';$('assistCancel').classList.add('hidden');};
 $('extractInvoice').onclick=()=>scanInvoice();
 async function scanInvoice(){
  if(invoiceController)return;
@@ -730,7 +768,7 @@ async function scanInvoice(){
  try{
   const result=await InvoiceExtract.extract(files,{signal:controller.signal,onProgress:message=>{if(generation===invoiceGeneration)setPhotoStatus(message,false)}});
   if(generation!==invoiceGeneration)return;
-  $('extractedText').value=result.text.slice(0,200000);invoiceDrafts=[];unresolvedDrafts=[];correctionDrafts=[];suggestFromText();if(result.text.length>200000)draftTruncated=true;
+  $('extractedText').value=result.text.slice(0,200000);invoiceDrafts=[];unresolvedDrafts=[];correctionDrafts=[];suggestFromText();assistReadings=result.readings||[];assistSession=null;renderAssistOffer();if(result.text.length>200000)draftTruncated=true;
   const pendingReview=unresolvedDrafts.length+correctionDrafts.length;
   if(!invoiceDrafts.length&&!pendingReview&&/final totals?|total non.taxable|total taxable/i.test(draftText)){
    setPhotoStatus('This looks like a totals page. Start over with the page listing individual items. No prices calculated.',true);return;

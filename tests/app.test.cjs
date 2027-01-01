@@ -2013,3 +2013,37 @@ test('at 390px an explicit pack conflict in one OCR reading stays unconfirmed an
   assert.equal(await p.locator('#needsReviewList input[type=checkbox]:checked').count(), 0);
  }
 });
+
+test('at 390px Help read unclear rows shows a simulated review-only preview and writes no inventory', { timeout: 120000 }, async t => {
+ const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+ await p.locator('#importView').waitFor({ state: 'visible' });
+ const before = await p.evaluate(() => localStorage.getItem('lumen-cost-engine') || JSON.stringify(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
+ await p.evaluate(() => {
+  const HDR = ['UPC','Item No.','Qty','Unit','Pack','ExtRet','Description','Retail','GP%','Unit Price','Extended Price'];
+  const COLS = [20,120,220,290,360,440,540,760,840,920,1040];
+  const table = [HDR,
+   ['000000001001','401001','3','EA','1','17.97','Apples','5.99','40.0','2.40','7.20'],
+   ['000000001002','401002','1','CS','8x1LB','42.80','Tea','6.99','42.8','32.00','32.xx'],
+   ['000000001003','401003','2','EA','1','15.98','Yogurt','7.99','34.9','1.15','2.30']];
+  const words = [];
+  table.forEach((cells, r) => cells.forEach((text, c) => String(text).split(' ').forEach((w, k) => words.push({ text: w, bbox: { x0: COLS[c] + k * 40, y0: 20 + r * 30, x1: COLS[c] + k * 40 + 34, y1: 34 + r * 30 } }))));
+  const text = table.map(r => r.join(' ')).join('\n');
+  window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text, words } }), terminate: async () => {} }) };
+ });
+ await p.locator('#invoicePhoto').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await sampleImage(p) });
+ await submitPhoto(p);
+ await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+ await p.locator('#assistPanel').waitFor({ state: 'visible', timeout: 10000 });
+ await p.click('#assistHelp');
+ await p.waitForFunction(() => document.querySelector('#assistResults').children.length > 0, {}, { timeout: 10000 });
+ const preview = await p.textContent('#assistResults');
+ assert.match(preview, /p1r2/);
+ assert.match(preview, /not approved/);
+ assert.doesNotMatch(preview, /p1r1|p1r3/);
+ assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+ const after = await p.evaluate(() => localStorage.getItem('lumen-cost-engine') || JSON.stringify(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
+ assert.equal(after, before);
+ await p.click('#assistCancel');
+ assert.match(await p.textContent('#assistStatus'), /cancelled/i);
+ assert.equal(await p.locator('#assistResults').textContent(), '');
+});

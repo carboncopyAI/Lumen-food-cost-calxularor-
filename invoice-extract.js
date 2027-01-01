@@ -453,34 +453,36 @@
         check(signal);
       }
       const result=await worker.recognize(canvas,{},{text:true,blocks:true});check(signal);
+      const readings=[{words:extractOcrWords(result.data),text:result.data&&result.data.text||''}];
       const parser=window.InvoiceCore,raw=pickPassText(result.data,parser);
-      if(!parser||canvas.width<320||canvas.height<100)return raw;
+      if(!parser||canvas.width<320||canvas.height<100)return {text:raw,readings};
       const initial=parser.suggestions(raw);
       const hasTableSignals=/unit\s*price|extended|ext\.?\s*price|retail|gp%|pack|item\s*(?:no\.?|#|code)|\d{4,14}/i.test(raw);
       const initialUnresolved=initial.unresolved?initial.unresolved.length:0;
-      if(initial.rows.length&&!initial.skippedCount&&!initialUnresolved&&!hasTableSignals)return raw;
+      if(initial.rows.length&&!initial.skippedCount&&!initialUnresolved&&!hasTableSignals)return {text:raw,readings};
       onProgress('Reading item and price columns…');
       let zoom;
-      try{zoom=prepareTable(canvas);}catch{check(signal);return raw;}
+      try{zoom=prepareTable(canvas);}catch{check(signal);return {text:raw,readings};}
       try{
         const retry=await worker.recognize(zoom,{tessedit_pageseg_mode:'6'},{text:true,blocks:true});check(signal);
+        readings.push({words:extractOcrWords(retry.data),text:retry.data&&retry.data.text||''});
         const alternate=pickPassText(retry.data,parser);
-        return reconcilePasses(raw,alternate,parser);
+        return {text:reconcilePasses(raw,alternate,parser),readings};
       }finally{zoom.width=zoom.height=1;}
     }
     try{
       check(signal);
-        const pages=[];
+        const pages=[],pageReadings=[];
         for(let i=0;i<files.length;i++){
           check(signal);
           photoLabel='Reading photo '+(i+1)+' of '+files.length;
           onProgress('Opening photo '+(i+1)+' of '+files.length+'…');
           let canvas;
-          try{assertReadableFile(files[i]);await verifyJpegComplete(files[i],signal);canvas=await imageCanvas(files[i],signal);pages.push(await recognize(canvas));}
+          try{assertReadableFile(files[i]);await verifyJpegComplete(files[i],signal);canvas=await imageCanvas(files[i],signal);{const page=await recognize(canvas);pages.push(typeof page==='string'?page:page.text);pageReadings.push(typeof page==='string'?[]:page.readings);}}
           catch(e){if(e.name==='AbortError')throw e;throw new Error('Photo '+(i+1)+' of '+files.length+': '+e.message);}
           finally{if(canvas)canvas.width=canvas.height=1;}
         }
-        return {text:pages.join('\n\n'),pages:pages.length,method:'English image OCR'};
+        return {text:pages.join('\n\n'),pages:pages.length,method:'English image OCR',readings:pageReadings};
     }finally{
       signal?.removeEventListener('abort',abort);
       if(worker)try{await worker.terminate();}catch{}
@@ -548,5 +550,5 @@
       if(loadingTask)try{await loadingTask.destroy();}catch{}
     }
   }
-  window.InvoiceExtract=Object.freeze({extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,reconcilePasses,tableTextFromWords,extractPdf});
+  window.InvoiceExtract=Object.freeze({extractOcrWords,extract,validateSelection,verifySelection,validateDocument,verifyPdfHeader,reconcilePasses,tableTextFromWords,extractPdf});
 })();
