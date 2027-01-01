@@ -2447,3 +2447,104 @@ test('conflicting pack evidence is not used to complete a case', { timeout: 1200
   assert.ok(teaAfter.every(r => !r.assisted && r.approved === false), JSON.stringify(teaAfter));
  }
 });
+
+async function assistColumnStub(p, header, textLines, boxLines) {
+ await p.evaluate(({ header, textLines, boxLines }) => {
+  const heads = header.split(/\s+/);
+  const cols = heads.map((h, i) => 20 + i * 110);
+  const mk = lines => {
+   const words = [];
+   [heads, ...lines.map(l => l.split(/\s+/))].forEach((cells, r) => cells.forEach((text, c) => words.push({ text, bbox: { x0: cols[Math.min(c, cols.length - 1)], y0: 20 + r * 30, x1: cols[Math.min(c, cols.length - 1)] + 60, y1: 34 + r * 30 } })));
+   return words;
+  };
+  const text = [header, ...textLines].join('\n');
+  const words = mk(boxLines);
+  window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text, words } }), terminate: async () => {} }) };
+ }, { header, textLines, boxLines });
+}
+const assistFullState = p => p.evaluate(() => {
+ const out = [];
+ for (const [host, prefix] of [['#needsReviewList', 'needsReview'], ['#needsCorrectionList', 'needsCorrection'], ['#invoiceDrafts', 'invoiceDraft']]) {
+  [...document.querySelectorAll(host + ' .list')].forEach((el, i) => {
+   const v = k => document.getElementById(prefix + '-' + i + '-' + k)?.value ?? '';
+   const src = (el.textContent.match(/Read from photo: (.*?)Remove item/) || [])[1] || '';
+   out.push({ host, name: v('name'), qty: v('qty'), unit: v('unit'), price: v('price'), approved: !!el.querySelector('input[type=checkbox]')?.checked, disabled: !!el.querySelector('input[type=checkbox]')?.disabled, source: src.trim() });
+  });
+ }
+ return out;
+});
+
+test('at 390px contradictory billed counts stay disputed and Use in draft copies no quantity, in both orders', { timeout: 180000 }, async t => {
+ const H = 'Item Qty Unit Pack Description Rate Extended';
+ const one = '123456 1 CS 8x1LB Tea 32.00 32.xx', two = '123456 2 CS 8x1LB Tea 32.00 32.xx';
+ for (const [text, boxed, disputed] of [[one, two, true], [two, one, true], [one, one, false]]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await assistColumnStub(p, H, [text], [boxed]);
+  await assistScan(p);
+  const label = text + ' / ' + boxed;
+  const before = await assistFullState(p);
+  assert.equal(before.length, 1, label + ' ' + JSON.stringify(before));
+  await assistHelpNow(p);
+  const results = await p.textContent('#assistResults');
+  const buttons = p.locator('#assistResults button', { hasText: 'Use in draft' });
+  const n = await buttons.count();
+  for (let i = 0; i < n; i++) await buttons.nth(i).click();
+  const after = await assistFullState(p);
+  if (disputed) {
+   assert.match(results, /conflict/i, label + ' ' + results);
+   assert.equal(n, 0, label + ' disputed row offers Use in draft: ' + results);
+   assert.deepEqual(after, before, label + ' ' + JSON.stringify({ before, after }));
+   assert.equal(after[0].qty, '', label);
+  } else {
+   assert.equal(n, 1, label + ' ' + results);
+   assert.equal(Number(after[0].qty), 8, label + ' ' + JSON.stringify(after));
+   assert.equal(after[0].unit, 'lb', label);
+  }
+  await p.locator('#needsReview-0-price').evaluate(el => { el.value = '32.00'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  const priced = await assistFullState(p);
+  assert.equal(priced[0].approved, false);
+  if (disputed) {
+   assert.equal(priced[0].qty, '', label + ' ' + JSON.stringify(priced));
+   assert.equal(priced[0].disabled, true, label + ' disputed draft must not become valid');
+  } else {
+   assert.equal(Number(priced[0].qty), 8, label);
+   assert.equal(priced[0].disabled, false, label);
+  }
+ }
+});
+
+test('help never targets a draft through a lot number or a shared UPC with a different item code', { timeout: 180000 }, async t => {
+ const cases = [
+  { h: 'Item Qty Unit Description Lot Rate Extended', line: '111111 1 EA Pears 2026 4.00 4.xx', cand: { id: 'p1r1', cells: ['222222', '3', 'EA', 'Apples', '2026', '2.40', '7.20'] } },
+  { h: 'UPC Item Qty Unit Description Rate Extended', line: '000000001002 111111 1 EA Pears 4.00 4.xx', cand: { id: 'p1r1', cells: ['000000001002', '222222', '3', 'EA', 'Apples', '2.40', '7.20'] } },
+ ];
+ for (const c of cases) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await assistColumnStub(p, c.h, [c.line], [c.line]);
+  await assistScan(p);
+  const before = await assistFullState(p);
+  assert.equal(before.length, 1, JSON.stringify(before));
+  await p.evaluate((cand) => {
+   window.LumenAssistPreview.apply({ id: cand.id, state: 'candidate', approved: false, preview: { name: 'Apples', qty: 3, unit: 'each', total: 7.2 } }, cand);
+  }, c.cand);
+  const after = await assistFullState(p);
+  assert.deepEqual(after, before, c.h + ' ' + JSON.stringify({ before, after, status: await p.textContent('#assistStatus') }));
+ }
+ // Positive control: same item code still fills its own draft.
+ {
+  const lines = ['111111 1 EA Apples 4.00 4.xx', '222222 3 EA Apples 2.40 7.xx'];
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await assistTextStub(p, ['Qty Unit Description Price Extended', ...lines], ['Qty Unit Description Price Extended', ...lines]);
+  await assistScan(p);
+  const before = await assistFullState(p);
+  await p.evaluate(() => {
+   window.LumenAssistPreview.apply({ id: 'p1r2', state: 'candidate', preview: { name: 'Apples', qty: 3, unit: 'each', total: 7.2 } }, { id: 'p1r2', cells: ['222222', '3', 'EA', 'Apples', '2.40', '7.20'] });
+  });
+  const after = await assistFullState(p);
+  assert.deepEqual(assistBySource(after, '111111'), assistBySource(before, '111111'));
+  assert.equal(Number(assistBySource(after, '222222').price), 7.2, JSON.stringify(after));
+ }
+});

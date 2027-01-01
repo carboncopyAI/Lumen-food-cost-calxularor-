@@ -778,22 +778,57 @@ $('assistHelp').onclick=()=>{
  },300);
 };
 function assistIdsOf(text){return (String(text||'').match(/\d{4,14}/g)||[]); }
+// Structured identity only: UPC and item/SKU columns, or the leading code of the line.
+// Lot numbers, quantities, years and prices are never identity.
+const assistIdLabel=l=>/^(upc|upc code)$/.test(l)?'upc':/^(item|item no|item no\.|item number|item code|sku|code|product code)$/.test(l)?'item':'';
+function assistRowIdentity(src){
+ const out={};
+ const cols=((src&&src.columns)||[]).map(c=>String(c||'').toLowerCase().trim());
+ const cells=(src&&src.cells)||[];
+ if(cols.length&&cols.length===cells.length){
+  cols.forEach((l,i)=>{const k=assistIdLabel(l),v=String(cells[i]||'').trim();if(k&&/^\d{4,14}$/.test(v)&&!out[k])out[k]=v;});
+  if(out.upc||out.item)return out;
+  if(cols.some(l=>assistIdLabel(l)))return out;
+ }
+ const line=String((src&&src.line)||cells.join(' ')||(src&&src.evidence&&src.evidence[0])||'').trim();
+ const m=/^(\d{8,14})\s+(\d{4,8})\b/.exec(line)||null;
+ if(m){out.upc=m[1];out.item=m[2];return out;}
+ const lead=/^(\d{4,14})\b/.exec(line);
+ if(lead)out.item=lead[1];
+ return out;
+}
+function assistDraftIdentity(r){
+ const out={};
+ const pid=String(r.productId||'').split(':').filter(Boolean);
+ if(pid.length>=2){out.upc=pid[0];out.item=pid[pid.length-1];}
+ else if(pid.length===1)out.item=pid[0];
+ const line=String(r.source||'').trim();
+ const m=/^(\d{8,14})\s+(\d{4,8})\b/.exec(line);
+ if(m){if(!out.upc)out.upc=m[1];if(!out.item)out.item=m[2];}
+ else {const lead=/^(\d{4,14})\b/.exec(line);if(lead&&!out.item)out.item=lead[1];}
+ return out;
+}
+function assistIdentityKnown(id){return !!(id.upc||id.item);}
+function assistIdentityRelation(a,b){
+ // mismatch if any populated identifier disagrees, even when another matches.
+ let compared=0,mismatch=false;
+ for(const k of ['upc','item']) if(a[k]&&b[k]){compared++;if(a[k]!==b[k])mismatch=true;}
+ // A UPC on one side may be the item code on the other only when neither side has both.
+ if(!compared){
+  const av=[a.upc,a.item].filter(Boolean),bv=[b.upc,b.item].filter(Boolean);
+  if(av.some(x=>bv.includes(x)))return 'same';
+  return av.length&&bv.length?'different':'unknown';
+ }
+ return mismatch?'different':'same';
+}
 function assistTargetFor(x,src){
- // Exact occurrence: match by product identifier tokens, never by name or substring.
- const ids=new Set();
- for(const c of (src&&src.cells)||[]) for(const id of assistIdsOf(c)) ids.add(id);
- if(!ids.size) for(const id of assistIdsOf(src&&src.evidence&&src.evidence[0])) ids.add(id);
- if(!ids.size) return {error:'No identifier on this row. Enter the fields manually.'};
+ const want=assistRowIdentity(src);
+ if(!assistIdentityKnown(want)) return {error:'No identifier on this row. Enter the fields manually.'};
  const pool=[...unresolvedDrafts,...correctionDrafts].filter(r=>!r.saved);
- const matches=pool.filter(r=>{
-  const rid=String(r.productId||'').split(':').filter(Boolean);
-  const srcIds=assistIdsOf(r.source);
-  return rid.some(id=>ids.has(id)) || srcIds.some(id=>ids.has(id));
- });
+ const matches=pool.filter(r=>assistIdentityRelation(want,assistDraftIdentity(r))==='same');
  // Same identifier repeated across scanned rows: the draft occurrence cannot be identified.
- const wanted=ids,scanned=assistRowsNow().filter(r=>{const ids=new Set();for(const c of r.cells||[])for(const id of assistIdsOf(c))ids.add(id);return [...ids].some(id=>wanted.has(id));});
+ const scanned=assistRowsNow().filter(r=>assistIdentityRelation(want,assistRowIdentity(r))==='same');
  if(scanned.length>1)return {error:'More than one scanned row uses this identifier. Enter the fields manually.'};
- // Same identifier repeated: choose the occurrence only if exactly one draft matches.
  if(matches.length!==1) return {error:matches.length?'More than one draft matches this row. Enter the fields manually.':'No matching review item. Local drafts are unchanged.'};
  return {target:matches[0]};
 }

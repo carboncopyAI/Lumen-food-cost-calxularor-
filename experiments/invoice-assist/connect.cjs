@@ -105,6 +105,8 @@ function pageRows(page, readings, parser){
   const descOf=s=>wordsOfLine(s).filter(w=>/[a-z]{3}/.test(w)&&!/^(?:lbs?|each|case|ea|cs|oz|kg)$/.test(w)&&!/^\d+x\d+/.test(w)).join(' ');
   const qtyUnitOf=s=>{const m=/(?:^|\s)(\d+(?:\.\d+)?)\s+(ea|each|cs|case|lb|lbs|kg|oz)\b/i.exec(String(s));return m?Number(m[1])+' '+m[2].toLowerCase().replace(/^(each)$/,'ea').replace(/^case$/,'cs').replace(/^lbs$/,'lb'):'';};
   const billedOf=s=>{const p=pricesOf(s);return p.length>=2?p.slice(-2).map(Number).map(n=>n.toFixed(2)).join('|'):'';};
+  // Rate is the price before the extended amount; with a damaged extended amount the last legible price is the rate.
+  const rateOf=s=>{const str=String(s||'').trim();const p=pricesOf(str);if(!p.length)return '';const endsPrice=/\d+[.,]\d{2}\s*$/.test(str);if(endsPrice&&p.length>=2)return Number(p[p.length-2]).toFixed(2);if(!endsPrice)return Number(p[p.length-1]).toFixed(2);return '';};
   const evidence=[];
   for(const r of readings){
     for(const l of String(r.text||'').split(/\r?\n/))if(l.trim())evidence.push(l.trim());
@@ -130,6 +132,11 @@ function pageRows(page, readings, parser){
         if(pr.rows.some(x=>x.verification&&x.verification.code==='pack-conflict'))row.conflict=true;
         const theirBilled=billedOf(part);
         if(myBilled&&theirBilled&&myBilled!==theirBilled)row.conflict=true;
+        // Independently legible billed quantity, unit and rate must agree even when the extended price is damaged.
+        const theirQU=qtyUnitOf(part);
+        if(myQU&&theirQU&&myQU!==theirQU)row.conflict=true;
+        const myRate=rateOf(row.line),theirRate=rateOf(part);
+        if(myRate&&theirRate&&myRate!==theirRate)row.conflict=true;
         if(parts.length>1)row.conflict=true;
         if(!row.readings.includes(part))row.readings.push(part);
       }
