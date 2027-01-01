@@ -1714,3 +1714,9 @@ test('an explicit pack conflict seen only in the retry pass survives reconciliat
   assert.equal(InvoiceCore.batchReady(coffee[0]),true);
  }
 });
+
+// Run the offline invoice-assist experiment tests as part of the core suite.
+require("../experiments/invoice-assist/assist.test.cjs");
+require("../experiments/invoice-assist/connect.test.cjs");
+require("../experiments/invoice-assist/session.test.cjs");
+require("../experiments/invoice-assist/review2.test.cjs");
