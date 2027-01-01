@@ -2580,3 +2580,31 @@ test('at 390px a leading Lot column keeps Pears recoverable and help never copie
   assert.deepEqual(after, before, label + ' ' + JSON.stringify({ before, after, status: await p.textContent('#assistStatus') }));
  }
 });
+
+test('help skips the verified Apples and keeps Green Apples for review, in both orders', { timeout: 120000 }, async t => {
+ const core = null;
+ const H = 'Lot Qty Unit Description Rate Extended';
+ const G = '481516 3 EA Green Apples 2.40 7.xx', A = '481516 3 EA Apples 2.40 7.20';
+ for (const lines of [[G, A], [A, G]]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await p.evaluate(({ H, lines }) => {
+   const cols = [20, 170, 320, 470, 700, 850];
+   const words = [];
+   [H, ...lines].forEach((line, r) => {
+    const tks = line.split(/\s+/); const extra = tks.length - cols.length;
+    tks.forEach((text, c) => { let x; if (r === 0) x = cols[c]; else if (c <= 3) x = cols[c]; else if (c <= 3 + extra) x = cols[3] + (c - 3) * 60; else x = cols[c - extra]; words.push({ text, bbox: { x0: x, y0: 20 + r * 30, x1: x + Math.max(18, text.length * 8), y1: 34 + r * 30 } }); });
+   });
+   const text = [H, ...lines].join('\n');
+   window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text, words } }), terminate: async () => {} }) };
+  }, { H, lines });
+  await assistScan(p);
+  const label = lines.join(' | ');
+  await assistHelpNow(p);
+  const results = await p.locator('#assistResults').evaluate(el => [...el.children].map(c => c.dataset.assistId + ' ' + c.textContent).join(' || '));
+  const greenId = lines[0] === G ? 'p1r1' : 'p1r2';
+  const applesId = lines[0] === G ? 'p1r2' : 'p1r1';
+  assert.ok(results.includes(greenId), label + ' Green Apples missing from help: ' + results);
+  assert.ok(!results.includes(applesId), label + ' verified Apples offered by help: ' + results);
+ }
+});

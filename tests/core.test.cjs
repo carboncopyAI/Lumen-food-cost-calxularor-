@@ -1737,3 +1737,27 @@ test('a leading Lot column is not product identity, so physical rows survive rec
   assert.notEqual(apples[0].productId,'481516',label);
  }
 });
+
+test('Lot handling is scoped to its own table and keeps real item codes',()=>{
+ const lot='Lot Qty Unit Description Rate Extended\n481516 3 EA Apples 2.40 7.20';
+ const item='Item Qty Unit Description Rate Extended\n111111 1 EA Pears 4.00 4.00\n222222 1 EA Pears 4.00 4.00';
+ for(const t of [lot+'\n\n'+item, item+'\n\n'+lot]){
+  const s=InvoiceCore.suggestions(t);
+  const ids=n=>s.rows.filter(r=>r.name===n).map(r=>r.productId).sort();
+  assert.deepEqual(ids('Pears'),['111111','222222'],JSON.stringify(t)+' '+JSON.stringify(s.rows.map(r=>[r.name,r.productId])));
+  assert.deepEqual(ids('Apples'),[''],JSON.stringify(s.rows.map(r=>[r.name,r.productId])));
+ }
+ const li=InvoiceCore.suggestions('Lot Item Qty Unit Description Rate Extended\n481516 111111 3 EA Apples 2.40 7.20');
+ assert.deepEqual(li.rows.map(r=>r.productId),['111111'],JSON.stringify(li.rows.map(r=>[r.name,r.productId])));
+});
+
+test('OCR reconciliation keeps each page header so item codes on an Item page survive next to a Lot page',async()=>{
+ const lot=['Lot Qty Unit Description Rate Extended','481516 3 EA Apples 2.40 7.20'];
+ const item=['Item Qty Unit Description Rate Extended','111111 1 EA Pears 4.00 4.00','222222 1 EA Pears 4.00 4.00'];
+ for(const pages of [[lot,item],[item,lot]]){
+  const lines=pages.map(p=>p.join('\n')).join('\n\n').split('\n');
+  const out=await syntheticSplitBox(lines,lines).extract([syntheticPhoto()]);
+  const s=InvoiceCore.suggestions(out.text);
+  assert.deepEqual(s.rows.filter(r=>r.name==='Pears').map(r=>r.productId).sort(),['111111','222222'],JSON.stringify(out.text)+' '+JSON.stringify(s.rows.map(r=>[r.name,r.productId])));
+ }
+});

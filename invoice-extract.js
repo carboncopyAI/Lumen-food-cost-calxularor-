@@ -359,9 +359,26 @@
   function reconcilePasses(raw,alternate,parser){
     const merged=reconcilePassLines(raw,alternate,parser);
     // Keep an explicit Lot header so later parsing does not read the lot number as a product identifier.
-    const header=lotHeaderOf(raw)||lotHeaderOf(alternate);
-    if(!header||lotHeaderOf(merged))return merged;
-    return header+(merged?'\n'+merged:'');
+    // Keep table headers (Lot, Item, ...) in place so later parsing knows which columns each table has.
+    const isHeader=l=>/^(lot|item|upc)\b/i.test(l)&&/\b(qty|quantity|unit|description|desc)\b/i.test(l)&&!/\d+[.,]\d{2}/.test(l);
+    const source=[raw,alternate].map(t=>String(t||'')).sort((a,b)=>b.split(/\r?\n/).filter(l=>isHeader(l.trim())).length-a.split(/\r?\n/).filter(l=>isHeader(l.trim())).length)[0];
+    const headers=source.split(/\r?\n/).map(l=>l.trim()).filter(isHeader);
+    if(!headers.length)return merged;
+    const norm=l=>String(l||'').replace(/\s+/g,' ').trim().toLowerCase();
+    const out=[],pending=[];let mi=0;const mergedLines=merged.split('\n');
+    const used=new Set();
+    for(const rawLine of source.split(/\r?\n/).map(l=>l.trim())){
+      if(!rawLine)continue;
+      if(isHeader(rawLine)){pending.push(rawLine);continue;}
+      const idx=mergedLines.findIndex((m,i)=>!used.has(i)&&norm(m).includes(norm(rawLine)));
+      if(idx<0)continue;
+      used.add(idx);
+      out.push(...pending);pending.length=0;
+      out.push(mergedLines[idx]);
+    }
+    mergedLines.forEach((m,i)=>{if(!used.has(i))out.push(m);});
+    out.push(...pending);
+    return out.join('\n');
   }
   function reconcilePassLines(raw,alternate,parser){
     if(!parser)return alternate||raw||'';

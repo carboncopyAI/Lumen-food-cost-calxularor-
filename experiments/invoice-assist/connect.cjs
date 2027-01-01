@@ -165,7 +165,8 @@ function unclearRows(rows, localText, parser){
       // Lot is not identity: match the verified purchase by its description on this physical row.
       const di=cols.indexOf('description');
       const desc=String(di>=0?r.cells[di]||'':'').toLowerCase().trim();
-      const key=[...nameCounts.keys()].find(n=>n===desc||(desc&&n&&desc.includes(n)));
+      const normDesc=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const key=[...nameCounts.keys()].find(n=>normDesc(n)===normDesc(desc));
       if(key){const left=nameCounts.get(key)||0;if(left>0){nameCounts.set(key,left-1);return false;}}
       return true;
     }
