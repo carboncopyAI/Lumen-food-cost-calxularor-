@@ -287,16 +287,20 @@
       const packAll=/(\d{1,4})\s*[x×\/]\s*(\d+(?:\.\d+)?)\s*(lbs?|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/gi;
       const toBase=(n,u)=>{
         const cu=u.toUpperCase()==='CT'?'each':canonicalUnit(u);
-        const f={lb:16,oz:1,kg:1000,g:1,each:1,gal:128,qt:32,pt:16,l:1000,ml:1}[cu];
-        return {dim:dimension(cu),base:f?n*f:n};
+        // One base per dimension: grams for weight, millilitres for volume, each for count.
+        const f={lb:453.59237,oz:28.349523125,kg:1000,g:1,each:1,gal:3785.411784,qt:946.352946,pt:473.176473,l:1000,ml:1}[String(cu).toLowerCase()];
+        return {dim:dimension(cu),base:f?n*f:n,known:!!f};
       };
-      const seen=[];
+      const seen=[];let unknownPack=false;
       for(const m of String(line).matchAll(packAll)){
         const per=Number(m[1]),size=Number(m[2]);
         if(!(per>0)||!(size>0))continue;
-        seen.push(toBase(per*size,m[3]));
+        const conv=toBase(per*size,m[3]);
+        if(!conv.known)unknownPack=true;
+        seen.push(conv);
       }
-      if(seen.length>1){
+      if(unknownPack&&seen.length)packConflict=true;
+      else if(seen.length>1){
         const first=seen[0];
         packConflict=seen.some(s=>s.dim!==first.dim||Math.abs(s.base-first.base)>1e-6*Math.max(1,first.base));
       }
@@ -425,7 +429,13 @@
       if(/^CONFLICT\s*\|\s*/i.test(line)){
         const parts=line.replace(/^CONFLICT\s*\|\s*/i,'').split(/\s*\|\|\s*/);
         const first=parts[0]||line;
-        const u=unresolvedCandidate(first,'Conflicting OCR readings between passes. Check the photo and enter exact amounts.');
+        let u=unresolvedCandidate(first,'Conflicting OCR readings between passes. Check the photo and enter exact amounts.');
+        if(!u){
+          // A short name beside a pack expression ("8x1LB Tea") can fail the name check; retry without the pack tokens.
+          const noPack=first.replace(/\b\d{1,4}\s*[x×\/]\s*\d+(?:\.\d+)?\s*(?:lbs?|oz|kg|g|ct|ea|each|gal|qt|pt|ml|l)\b/gi,' ').replace(/\s+/g,' ').trim();
+          u=unresolvedCandidate(noPack,'Conflicting OCR readings between passes. Check the photo and enter exact amounts.');
+        }
+        if(u)u.source=parts.join(' / ');
         if(u){u.source=parts.join(' / ');unresolved.push(u);}
         skipped.push(line);
         continue;

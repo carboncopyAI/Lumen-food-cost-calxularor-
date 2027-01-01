@@ -1625,3 +1625,52 @@ test('conflicting pack sizes keep the billed price, blank normalized quantity an
  assert.equal(single.rows[0].qty,8);assert.equal(single.rows[0].unit,'lb');
  assert.equal(single.rows[0].price,32);assert.equal(InvoiceCore.batchReady(single.rows[0]),true);
 });
+
+function syntheticSplitBox(textLines, boxLines){
+ const words=[];
+ boxLines.forEach((line,r)=>line.split(/\s+/).forEach((text,c)=>words.push({text,bbox:{x0:20+c*70,y0:20+r*30,x1:20+c*70+55,y1:20+r*30+14}})));
+ const data={text:textLines.join('\n'),words};
+ const canvas=()=>({width:800,height:600,getContext:()=>({fillStyle:'',fillRect(){},drawImage(){},getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4)})})});
+ const box={console,URL,Blob,File,Uint8Array,Int32Array,Uint32Array,DOMException,createImageBitmap:async()=>({width:800,height:600,close(){}}),
+  document:{baseURI:'http://localhost/index.html',createElement:()=>canvas(),head:{append(){}}},
+  window:{InvoiceCore,Tesseract:{createWorker:async()=>({recognize:async()=>({data}),terminate:async()=>{}})}}};
+ require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','invoice-extract.js'),'utf8'),box);
+ return box.window.InvoiceExtract;
+}
+
+test('contradictory complete OCR readings of one product stay one review item with both sources and are never batch ready',async()=>{
+ for(const [text,boxed] of [['123456 1 CS 8x1LB Tea 24.00 24.00','123456 1 CS 4x1LB Tea 24.00 24.00'],['123456 1 CS 4x1LB Tea 24.00 24.00','123456 1 CS 8x1LB Tea 24.00 24.00']]){
+  const X=syntheticSplitBox([text],[boxed]);
+  const out=await X.extract([syntheticPhoto()]);
+  const r=InvoiceCore.suggestions(out.text);
+  const all=[...r.rows,...r.unresolved,...r.corrections].filter(x=>/tea/i.test(x.name+' '+x.source));
+  assert.equal(all.length,1,text+' / '+boxed+' -> '+JSON.stringify(out.text));
+  assert.equal(r.rows.filter(x=>InvoiceCore.batchReady(x)).length,0,JSON.stringify(out.text));
+  assert.match(all[0].source,/8x1LB/i,all[0].source);
+  assert.match(all[0].source,/4x1LB/i,all[0].source);
+ }
+ // Agreeing readings still merge into one batch-ready row.
+ const same=await syntheticSplitBox(['123456 1 CS 8x1LB Tea 24.00 24.00'],['123456 1 CS 8x1LB Tea 24.00 24.00']).extract([syntheticPhoto()]);
+ const rs=InvoiceCore.suggestions(same.text);
+ assert.equal(rs.rows.length,1,same.text);
+ assert.equal(rs.rows[0].qty,8);
+ assert.equal(InvoiceCore.batchReady(rs.rows[0]),true);
+});
+
+test('pack comparison uses one base per dimension and treats equivalent packs as agreeing',()=>{
+ for(const line of ['1 CS Tea 2 x 1 oz 2 x 1 g 24.00 24.00','1 CS Tea 2 x 1 g 2 x 1 oz 24.00 24.00','1 CS Tea 2 x 1 L 2 x 1 ml 24.00 24.00','1 CS Tea 2 x 1 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 1 lb 2 x 1 kg 24.00 24.00']){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+  assert.equal(r.rows[0].qty,'',line);
+  assert.equal(r.rows[0].unit,'',line);
+  assert.match(r.rows[0].warning,/Pack sizes conflict — confirm quantity/,line);
+  assert.equal(InvoiceCore.batchReady(r.rows[0]),false,line);
+ }
+ for(const line of ['1 CS Tea 2 x 1 L 2 x 1000 ml 24.00 24.00','1 CS Tea 2 x 1000 ml 2 x 1 L 24.00 24.00','1 CS Tea 2 x 16 oz 2 x 1 lb 24.00 24.00']){
+  const r=InvoiceCore.suggestions(line);
+  assert.equal(r.rows.length,1,line);
+  assert.notEqual(r.rows[0].qty,'',line);
+  assert.doesNotMatch(r.rows[0].warning||'',/Pack sizes conflict/,line);
+  assert.equal(InvoiceCore.batchReady(r.rows[0]),true,line);
+ }
+});

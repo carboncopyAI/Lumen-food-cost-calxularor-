@@ -1956,3 +1956,29 @@ test('rendered $41.50 synthetic invoice image runs through real pinned Tesseract
  assert.match(await p.textContent('#invoiceBreakdown'), /Items: \$41\.50/);
  assert.match(await p.textContent('#invoiceDrafts'), /\$4\.00 \/ lb/);
 });
+
+test('at 390px contradictory OCR readings of one product stay one review item and Select complete does not approve it', { timeout: 120000 }, async t => {
+ for (const [text, boxed] of [['123456 1 CS 8x1LB Tea 24.00 24.00', '123456 1 CS 4x1LB Tea 24.00 24.00'], ['123456 1 CS 4x1LB Tea 24.00 24.00', '123456 1 CS 8x1LB Tea 24.00 24.00']]) {
+  const p = await setup(t); await p.setViewportSize({ width: 390, height: 844 }); await p.reload();
+  await p.locator('#importView').waitFor({ state: 'visible' });
+  await p.evaluate(({ text, boxed }) => {
+   const words = [];
+   boxed.split(/\s+/).forEach((w, c) => words.push({ text: w, bbox: { x0: 20 + c * 70, y0: 20, x1: 75 + c * 70, y1: 34 } }));
+   window.Tesseract = { createWorker: async () => ({ recognize: async () => ({ data: { text, words } }), terminate: async () => {} }) };
+  }, { text, boxed });
+  await p.locator('#invoicePhoto').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await sampleImage(p) });
+  await submitPhoto(p);
+  await p.waitForFunction(() => !document.querySelector('#extractInvoice').disabled, {}, { timeout: 60000 });
+  const drafts = await p.locator('#invoiceDrafts .list').count();
+  const review = await p.locator('#needsReviewList .list').count();
+  const corrections = await p.locator('#needsCorrectionList .list').count().catch(() => 0);
+  assert.equal(drafts + review + corrections, 1, text + ' items ' + drafts + '/' + review + '/' + corrections);
+  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+  const reviewText = (await p.inputValue('#extractedText')) + (await p.textContent('#invoiceDrafts')) + (await p.textContent('#needsReviewList')) + (await p.textContent('#needsCorrectionList').catch(() => ''));
+  assert.match(reviewText, /8x1LB/i);
+  assert.match(reviewText, /4x1LB/i);
+  if (await p.locator('#selectComplete').isEnabled()) await p.click('#selectComplete');
+  assert.equal(await p.locator('#invoiceDrafts input[type=checkbox]:checked').count(), 0);
+  assert.equal(await p.locator('#needsReviewList input[type=checkbox]:checked').count(), 0);
+ }
+});

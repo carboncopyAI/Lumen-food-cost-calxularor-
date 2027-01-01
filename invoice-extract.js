@@ -319,18 +319,31 @@
     };
     const merged=reconcilePasses(stripUpc(raw,rawIds,boxedIds),stripUpc(boxed,boxedIds,rawIds),parser);
     // Two readings of one product can differ only because one representation lost the pack size
-    // ("15 LB", "24 CT"). When both carry the same billed prices, keep the more complete reading
-    // instead of a conflict between a representation and itself.
+    // ("15 LB", "24 CT"). Enrich from the more complete reading only when the rest agrees.
+    // When both readings are complete and disagree (pack, quantity or unit), keep the CONFLICT
+    // so one review item carries both sources and cannot be bulk-approved.
     const pricesOf=s=>(String(s).match(/\d+[.,]\d{2}/g)||[]).map(t=>Number(t.replace(',','.')).toFixed(2)).join('|');
-    const completeness=s=>{const p=parser.suggestions(s);const row=p.rows[0];return (row&&String(row.qty)!==''&&row.unit?2:0)+(row?1:0);};
+    const reading=s=>{const p=parser.suggestions(s);const row=p.rows[0];const complete=!!(row&&String(row.qty)!==''&&row.unit);return {row,complete,score:(complete?2:0)+(row?1:0)};};
+    const sameAmount=(a,b)=>String(a)===''||String(b)===''||Math.abs(Number(a)-Number(b))<1e-6;
     return merged.split('\n').map(line=>{
       const m=/^CONFLICT \| (.+) \|\| (.+)$/.exec(line);
       if(!m)return line;
       const [a,b]=[m[1],m[2]];
       const billed=s=>pricesOf(s).split('|').filter(Boolean).slice(-2).join('|');
       if(!billed(a)||billed(a)!==billed(b))return line;
-      return completeness(b)>completeness(a)?b:a;
+      const ra=reading(a),rb=reading(b);
+      if(ra.complete&&rb.complete){
+        const agrees=sameAmount(ra.row.qty,rb.row.qty)&&ra.row.unit===rb.row.unit&&Number(ra.row.price)===Number(rb.row.price);
+        if(!agrees)return line;
+        return rb.score>ra.score?b:a;
+      }
+      if(!ra.complete&&!rb.complete)return line;
+      // One side is missing normalized quantity or unit: enrich only if shared fields agree.
+      const full=ra.complete?ra:rb, partial=ra.complete?rb:ra;
+      if(partial.row&&(!sameAmount(partial.row.qty,full.row.qty)||(partial.row.unit&&partial.row.unit!==full.row.unit)||Number(partial.row.price)!==Number(full.row.price)))return line;
+      return ra.complete?a:b;
     }).join('\n');
+
 
   }
   // Reconcile two OCR passes of the same page.
